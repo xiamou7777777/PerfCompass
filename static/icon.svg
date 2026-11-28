@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>PerfDog 性能报告</title>
+  <!-- 圆角底板、带折角的报告纸和三根指标柱，缩小到 16px 时仍保留轮廓。 -->
+  <rect x="8" y="8" width="240" height="240" rx="53" fill="#1e40af"/>
+  <path fill="#fff" d="M83 45h61l49 48v96a21 21 0 0 1-21 21H83a21 21 0 0 1-21-21V66a21 21 0 0 1 21-21Z"/>
+  <path fill="#b9d0ff" d="M144 45v33a15 15 0 0 0 15 15h34Z"/>
+  <g fill="#1e40af">
+    <rect x="82" y="151" width="21" height="33" rx="3"/>
+    <rect x="117" y="136" width="21" height="48" rx="3"/>
+    <rect x="152" y="113" width="21" height="71" rx="3"/>
+  </g>
+</svg>

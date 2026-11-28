@@ -1,0 +1,140 @@
+PerfDog workbook — supplemental third-party notices
+=================================================
+
+These notices accompany the generated univer/THIRD_PARTY_NOTICES.txt in
+this static directory. They cover named packages for which the generator
+found a license identifier but no standalone root license file. They are
+not a license for the PerfDog application. Package versions refer to the
+workbook's npm lockfile. Keep the generated notices and this supplement
+together when distributing the prebuilt workbook.
+
+Runtime dependencies
+--------------------
+
+@univerjs/protocol 1.6.1 — Apache License, Version 2.0
+Copyright 2023-present DreamNum Co., Ltd.
+Source: @univerjs/protocol/package.json and lib/es/index.js. The full Apache
+2.0 license from the same project's @univerjs/core 1.6.1 is reproduced in
+univer/THIRD_PARTY_NOTICES.txt, section "@univerjs/core@1.6.1" (LICENSE).
+Project: https://github.com/dream-num/univer
+
+franc-min 6.2.0
+Source: package readme.md and the corresponding release's project license:
+https://github.com/wooorm/franc/blob/6.2.0/license
+
+(The MIT License)
+
+Copyright (c) 2014 Titus Wormer <tituswormer@gmail.com>
+Copyright (c) 2008 Kent S Johnson
+Copyright (c) 2006 Jacob R Rideout <kde@jacobrideout.net>
+Copyright (c) 2004 Maciej Ceglowski
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+'Software'), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED 'AS IS', WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+ot-json1 1.0.2 and unicount 1.1.0 — ISC
+Sources: the License sections in the respective installed packages' README.md
+files. Their notices are reproduced below with the common terms shown once.
+
+ot-json1: Copyright (c) 2013-2018, Joseph Gentle <me@josephg.com>
+unicount: Copyright 2019 Joseph Gentle
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+
+ot-text-unicode 4.0.0 — upstream metadata and packaged notice differ
+The published package.json declares ISC, also recorded at:
+https://registry.npmjs.org/ot-text-unicode/4.0.0
+The same version's packaged README.md, under "License", instead contains
+the following MIT notice. Both upstream statements are preserved here;
+no choice of license, or assertion of dual licensing, is being made. If
+the distribution requires an unambiguous license determination, obtain
+clarification from the upstream maintainer before shipping this bundle.
+
+All code contributed to this repository is licensed under the standard MIT license:
+
+Copyright 2011 ottypes library contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following condition:
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+react-remove-scroll-bar 2.3.8 — MIT
+Source: 2.3.8 package.json and README.md declare MIT and the package names
+Anton Korzunov as author. It does not ship a LICENSE file. The following
+text is the project's published upstream notice, not a file from the
+version's npm tarball:
+https://github.com/theKashey/react-remove-scroll-bar/blob/master/LICENSE
+
+MIT License
+
+Copyright (c) 2025 Anton Korzunov <thekashey@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Build-time tools (Windows)
+--------------------------
+The installed Windows helper packages below are marked dev=true in the
+lockfile. The workbook runs the generated browser assets; these platform
+binaries themselves are not shipped in static/univer/.
+
+@esbuild/win32-x64 0.25.12 — MIT. Upstream repository and version match
+esbuild 0.25.12. See the full project notice, Copyright (c) 2020 Evan
+Wallace, under "esbuild@0.25.12" in univer/THIRD_PARTY_NOTICES.txt.
+
+@rollup/rollup-win32-x64-gnu 4.68.8 and @rollup/rollup-win32-x64-msvc
+4.68.8 — MIT. Both identify the Rollup project and the same version as
+rollup 4.68.8. See LICENSE.md, including the Rollup core license and the
+notices it ships, under "rollup@4.68.8" in univer/THIRD_PARTY_NOTICES.txt.

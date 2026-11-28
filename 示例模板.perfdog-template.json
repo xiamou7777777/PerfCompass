@@ -1,0 +1,6 @@
+{"name":"入门演示（虚构设备分档）","columns":["info:case_name","info:label","info:device","info:platform","info:tier","info:duration","fps_avg","smooth","fps_1low","fps_medrange","jank","big_jank","stutter","cpu_app","cpu_total","gpu_merged","mem_avg","mem_peak","v:verdict","v:fails"],
+ "tiers":[{"name":"高","devices":["DemoDevice-1-1","DemoDevice-1-2","DemoDevice-1-3"]},{"name":"中","devices":["DemoDevice-2-1"]},{"name":"低","devices":["DemoDevice-3-1","DemoDevice-3-2","DemoDevice-3-3"]}],
+ "rules":[{"metric":"fps_avg","scope":"all","op":"ge","v1":25},{"metric":"fps_avg","scope":"tier:高","op":"ge","v1":40,"fail_style":"red_solid","pass_style":"green_bold"},
+          {"metric":"jank","scope":"all","op":"le","v1":60},{"metric":"big_jank","scope":"all","op":"le","v1":20},
+          {"metric":"mem_peak","scope":"platform:Android","op":"le","v1":3500},{"metric":"mem_peak","scope":"platform:iOS","op":"le","v1":4500}],
+ "styles":{"fail":"red_bold","pass":"none"}}

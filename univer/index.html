@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PerfDog · Univer 工作簿</title></head>
+<body>
+  <div id="bar">
+    <strong>Univer 工作簿</strong>
+    <button id="save" disabled>保存到本机</button><button id="export" disabled>导出工作簿 Excel</button>
+    <button id="add" disabled>新增分析页</button>
+    <button id="download" disabled title="下载完整工作簿，便于备份或转移到其他浏览器">备份 JSON</button>
+    <button id="import" disabled>恢复 JSON</button><input id="file" type="file" accept=".json" hidden>
+    <label id="plain-copy-label" title="勾选后 Ctrl+C 只复制显示文字和数值（保留行列）；不带字体、底色、边框、公式或超链接。不携带源样式，目标软件如何排版由其粘贴规则决定。"><input id="plain-copy" type="checkbox" disabled>不带样式复制</label>
+    <span id="state" role="status">等待工作台数据…</span>
+  </div>
+  <div id="notice">整列移动：先点 A/B/C 列字母，再拖动同一列字母到目标位置。「原始数据」只允许报告列重排，数值与增删仍受保护；编辑、计算、合并请用「分析」页。保存仅在当前浏览器，不上传 Token。</div>
+  <div id="app"></div>
+  <script type="module" src="/src/main.js"></script>
+</body></html>

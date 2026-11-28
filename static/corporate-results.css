@@ -1,0 +1,121 @@
+/* 结果页把筛选、Excel 导出与网页预览分层组织。只在结果视图生效，不改模板自定义的行高、列宽、单元格颜色。 */
+#workspace-results { --cc-result-surface: var(--bg, #f8fafc); }
+.cc-result-heading-copy { min-width: 0; }
+.cc-result-description { margin: 6px 0 0; color: var(--muted); line-height: 1.6; }
+
+/* 全量判定以等宽小卡展示；颜色只标记判定结果，不占据大面积背景。 */
+.cc-result-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: 8px;
+  padding: 0;
+  margin: 20px 0 0;
+}
+.cc-result-summary > div {
+  min-width: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--cc-result-surface);
+}
+.cc-result-summary dt { color: var(--muted); font-size: 12px; }
+.cc-result-summary dd {
+  margin: 2px 0 0;
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.cc-result-summary .cc-result-passed dd { color: var(--status-ok); }
+.cc-result-summary .cc-result-failed dd { color: #b42318; }
+
+/* 不按视口写死工具栏布局：侧栏展开、筛选项增多、文字缩放时，各组都能自然换行。 */
+#workspace-results .res-actions { gap: 12px; margin-top: 18px; padding: 0; border: 0; }
+#workspace-results .result-primary { align-items: stretch; gap: 8px; }
+.cc-result-search-panel, .cc-result-export-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--elevated);
+}
+.cc-result-search-panel { flex: 2 1 27rem; }
+.cc-result-export-panel { flex: 1 1 21rem; background: var(--cc-result-surface); }
+.cc-result-control-title { color: var(--text); font-size: 13px; font-weight: 650; }
+#workspace-results .cc-result-filter-controls .table-search { flex: 1 1 12rem; min-width: min(100%, 9rem); max-width: 24rem; }
+.cc-result-filter-controls .t-input__prefix-icon .pd-icon { display: block; margin: 0; }
+#workspace-results .result-main-actions { align-items: center; margin: 0; }
+.cc-result-export-panel .excel-export-count { flex: 1 0 auto; max-width: 100%; font-variant-numeric: tabular-nums; }
+
+/* 辅助设置是原生可折叠面板，不妨碍键盘导航和主要导出按钮。 */
+#workspace-results .result-options {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+#workspace-results .result-options-group {
+  flex: 1 1 12rem;
+  background: var(--elevated);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#workspace-results .result-options-group[open] { flex-basis: 100%; }
+#workspace-results .result-options-group > summary { min-height: 38px; padding: 7px 12px; }
+#workspace-results .result-options-group[open] > summary { background: var(--cc-result-surface); border-radius: 8px 8px 0 0; }
+#workspace-results .result-options-group > summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+#workspace-results .result-option-controls { min-width: 0; padding: 10px 12px; }
+
+/* 结果框不使用 overflow: hidden：焦点、横向滚动和冻结列都依赖里面原来的滚动边界。 */
+.cc-result-preview {
+  min-width: 0;
+  margin-top: 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--elevated);
+}
+.cc-result-preview-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.cc-result-preview-bar h3 { margin: 0; color: var(--text); font-size: 15px; font-weight: 700; }
+#workspace-results .result-overflow-tip { margin: 2px 0 0; }
+#workspace-results .result-secondary { max-width: 100%; gap: 4px 8px; margin: 0; padding: 0; }
+#workspace-results .result-filterbar { margin: 8px 8px 0; }
+.cc-result-preview .table-wrap { margin: 0; border: 0; border-radius: 0; }
+.cc-result-preview .table-wrap:focus-visible { outline-offset: -2px; }
+.cc-result-preview .result-filterbar + .table-wrap { margin-top: 8px; border-top: 1px solid var(--line); }
+
+/* 预览的打印 / PNG 共用原有表格结构；外框、提示与分页不参与输出。 */
+.cc-result-preview .table-foot {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-width: 0;
+  padding: 10px 12px;
+  margin: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 12px 12px;
+  background: var(--cc-result-surface);
+}
+.cc-result-preview .table-foot > .hint { white-space: normal; }
+.cc-result-preview .table-foot > .row { min-width: 0; max-width: 100%; flex-wrap: wrap; margin: 0; }
+.cc-result-preview .table-foot .t-pagination { max-width: 100%; flex-wrap: wrap; }
+.cc-result-preview .empty-state { min-height: 176px; justify-content: center; padding: 20px 16px; text-align: center; }
+.cc-result-preview .empty-state > .pd-icon { width: 42px; height: 42px; }
+.cc-result-preview .empty-next { margin-top: 4px; }
+.cc-result-preview .table-loading { min-height: 176px; }
+
+@media print {
+  .cc-result-summary, .cc-result-preview-bar { display: none !important; }
+  .cc-result-preview { border: 0; border-radius: 0; margin: 0; }
+}

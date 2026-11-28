@@ -1,0 +1,82 @@
+/* 弹层由 TDesign 传送到 body；仅覆盖本工作台拥有的实例，保留组件原生焦点和逃逸键。 */
+.t-dialog.pd-dialog {
+  display: flex; flex-direction: column;
+  max-height: calc(100dvh - 32px); padding: 0;
+  border: 1px solid var(--line); border-radius: var(--cc-radius);
+  background: var(--elevated); color: var(--text);
+  box-shadow: 0 16px 40px rgb(15 23 42 / .16);
+}
+.pd-dialog .t-dialog__header {
+  flex: none; min-width: 0; padding: 16px 46px 16px 20px;
+  border-bottom: 1px solid var(--line); font-size: 17px; overflow-wrap: anywhere;
+}
+.pd-dialog .t-dialog__close { top: 14px; right: 15px; }
+.pd-dialog .t-dialog__body {
+  flex: 1 1 auto; min-height: 0; padding: 16px 20px 0; overflow: auto;
+  color: var(--text); overscroll-behavior: contain;
+}
+/* 长列表或大表在内容区滚动，底部保留提交/取消入口。覆盖边缘与滚动容器对齐。 */
+.pd-dialog .dlg-foot {
+  position: sticky; bottom: 0; z-index: 3;
+  padding: 12px 20px; margin: 14px -20px 0; flex-wrap: wrap;
+  border-top: 1px solid var(--line); background: var(--elevated);
+}
+.pd-dialog-note {
+  margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px;
+  color: var(--muted); background: var(--he-cap-surface); font-size: 13px;
+}
+.pd-dialog-auth .account-row {
+  display: grid; grid-template-columns: minmax(100px, 140px) minmax(0, 1fr) auto;
+  padding: 8px; border: 1px solid var(--line); border-radius: 8px;
+}
+.pd-dialog-auth .account-row .t-input__wrap { min-width: 0; width: 100%; }
+.pd-dialog-filter .filter-body { margin-top: 0; }
+.pd-dialog-export .excel-scope-list label { min-width: 0; border-radius: 8px; padding: 10px; }
+.pd-dialog-export .excel-preview-summary { border: 1px solid var(--line); border-radius: 8px; background: var(--he-cap-surface); }
+.pd-dialog-export .excel-preview-summary strong { color: var(--brand); }
+.pd-dialog-manual .manual-frame { height: min(70dvh, 850px); border: 1px solid var(--line); }
+/* 模板管理保持「名称/元信息」与「操作」两组：宽屏并列、窄屏上下排列。
+ * 原来的固定 260px 操作栏会挤压长中文模板名和平台标签，创建行在手机宽度也可能溢出。
+ */
+.pd-dialog .create-row { flex-wrap: wrap; align-items: center; background: var(--he-cap-surface); }
+.pd-dialog .create-row .t-input, .pd-dialog .create-row .t-select { max-width: 100%; min-width: 0; }
+.pd-dialog .tpl-list { min-width: 0; }
+.pd-dialog .tpl-item {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 14px; min-width: 0; border-radius: 8px; background: var(--elevated);
+}
+.pd-dialog .tpl-item:hover { border-color: var(--brand-line); background: var(--brand-soft); }
+.pd-dialog .tpl-name { min-width: 0; flex-wrap: wrap; gap: 5px 8px; }
+.pd-dialog .tpl-name .name { min-width: 0; max-width: 100%; }
+.pd-dialog .tpl-meta { min-width: 0; overflow-wrap: anywhere; }
+.pd-dialog .tpl-ops {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end;
+  gap: 4px; min-width: 0; max-width: 300px;
+}
+.pd-dialog .tpl-ops .t-button { flex: none; }
+/* TDesign 自建确认框（模板删除/清空报告）不带 pd-dialog 类；这里只优化内建确认框，
+ * 不覆盖应用的业务弹窗，也不改确认/取消的事件与键盘语义。
+ */
+.t-dialog:not(.pd-dialog) .t-dialog__body { min-width: 0; overflow-wrap: anywhere; }
+.t-dialog:not(.pd-dialog) .t-dialog__footer { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 760px) {
+  .pd-dialog .tpl-item { grid-template-columns: minmax(0, 1fr); }
+  .pd-dialog .tpl-ops {
+    grid-column: 1; grid-row: auto; justify-content: flex-start;
+    max-width: none; padding-top: 8px; border-top: 1px solid var(--line);
+  }
+  .pd-dialog .tpl-meta { grid-column: 1; }
+}
+@media (max-width: 560px) {
+  .pd-dialog .t-dialog__header { padding-left: 12px; }
+  .pd-dialog .t-dialog__body { padding-inline: 12px; }
+  .pd-dialog .dlg-foot { padding-inline: 12px; margin-inline: -12px; }
+  .pd-dialog-auth .account-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .pd-dialog-auth .account-row .t-input__wrap:first-child { grid-column: 1 / -1; }
+  .pd-dialog .create-row { gap: 8px; }
+  .pd-dialog .create-row .w-220, .pd-dialog .create-row .w-200 { width: 100%; }
+  .pd-dialog .tpl-name .name { flex: 1 0 100%; white-space: normal; overflow-wrap: anywhere; }
+  .pd-dialog .tpl-ops { gap: 4px 8px; }
+  .t-dialog:not(.pd-dialog) .t-dialog__footer { justify-content: flex-end; }
+}
+@media print { .t-dialog.pd-dialog { display: none !important; } }

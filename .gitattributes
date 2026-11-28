@@ -1,0 +1,7 @@
+# Preserve the GBK/CRLF batch files and byte-exact vendor/build artifacts.
+*.bat -text
+*.ico binary
+static/vendor/*.js -text
+static/vendor/*.css -text
+static/univer/** -text
+univer/public/THIRD_PARTY_NOTICES.txt -text

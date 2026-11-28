@@ -1,0 +1,109 @@
+/* MCP 工具箱沿用工作台的语义色、边界与焦点，不覆盖其他弹窗。 */
+.mcp-workbench { min-width: 0; padding-bottom: 20px; }
+.mcp-workbench-lead {
+  display: flex; align-items: flex-start; gap: 12px; padding: 12px 16px; margin-bottom: 16px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--he-cap-surface);
+}
+.mcp-workbench-mark {
+  display: grid; place-items: center; flex: 0 0 32px; height: 32px; border-radius: 7px;
+  background: var(--brand-soft); color: var(--brand);
+}
+.mcp-workbench-mark .pd-icon { margin: 0; }
+.mcp-workbench-lead strong { font-size: 14px; }
+.mcp-workbench-lead p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+.mcp-workbench-layout { display: grid; grid-template-columns: minmax(178px, 230px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.mcp-workbench-nav {
+  display: grid; gap: 8px; min-width: 0; padding: 10px; background: var(--he-cap-surface);
+  border: 1px solid var(--line); border-radius: 10px;
+}
+.mcp-workbench-nav > label, .mcp-workbench-data > label { font-size: 12px; font-weight: 650; color: var(--muted); }
+.mcp-workbench-tools { display: grid; gap: 12px; max-height: min(58dvh, 620px); overflow: auto; scrollbar-width: thin; padding: 2px; }
+.mcp-workbench-group { display: grid; gap: 3px; }
+.mcp-workbench-group > strong { margin: 0 7px 3px; font-size: 12px; color: var(--muted); font-weight: 650; }
+.mcp-workbench-group > button {
+  padding: 6px 8px; min-height: 34px; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere;
+}
+.mcp-workbench-group > button:hover:not(:disabled) { border-color: var(--line); background: var(--elevated); }
+.mcp-workbench-group > button[aria-pressed='true'] { color: var(--brand); border-color: var(--brand-line); background: var(--brand-soft); font-weight: 650; }
+.mcp-workbench :disabled { cursor: not-allowed; }
+.mcp-workbench-group > button:disabled { opacity: .62; }
+.mcp-workbench-main { min-width: 0; padding: 0 4px; }
+.mcp-workbench-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 12px; align-items: start; margin-bottom: 16px; }
+.mcp-workbench-heading h3 { margin: 2px 0 0; color: var(--text); font-size: clamp(18px, 2vw, 24px); line-height: 1.25; overflow-wrap: anywhere; }
+.mcp-workbench-heading p { grid-column: 1 / -1; margin: 2px 0 0; color: var(--muted); }
+.mcp-workbench-category { color: var(--brand); font-weight: 650; font-size: 12px; }
+.mcp-workbench-kind { color: var(--brand); background: var(--brand-soft); border-radius: 5px; padding: 3px 7px; font-size: 12px; font-weight: 650; }
+.mcp-workbench-kind.is-write { color: var(--td-warning-color-7); background: var(--td-warning-color-1); }
+.mcp-workbench-form { padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.mcp-workbench-fields {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr)); gap: 10px 12px;
+  min-width: 0; padding: 0; margin: 0; border: 0;
+}
+.mcp-workbench-fields:empty { display: none; }
+.mcp-workbench-field { display: grid; align-content: start; gap: 4px; min-width: 0; }
+.mcp-workbench-field.is-wide { grid-column: 1 / -1; }
+.mcp-workbench-field label { font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.mcp-workbench-field label span { color: var(--brand); }
+.mcp-workbench-field small { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.mcp-workbench :is(input:not([type='checkbox']), select, textarea) {
+  width: 100%; min-width: 0; min-height: 34px; border: 1px solid var(--line-control); padding: 6px 8px;
+  border-radius: 5px; font: inherit; color: var(--text); background: var(--elevated);
+}
+.mcp-workbench :is(input, textarea)::placeholder { color: var(--muted); }
+.mcp-workbench textarea { resize: vertical; }
+.mcp-workbench-actions, .mcp-workbench-result-head, .mcp-workbench-secret { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; }
+.mcp-workbench-actions { margin-top: 12px; }
+.mcp-workbench-fields:empty ~ .mcp-workbench-actions { margin-top: 0; }
+.mcp-workbench-actions span[role='status'] { color: var(--muted); font-size: 12px; }
+.mcp-workbench-confirm {
+  display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 0; padding: 8px 10px; border: 1px solid var(--td-warning-color-3);
+  background: var(--td-warning-color-1); color: var(--text); border-radius: 6px; cursor: pointer;
+}
+.mcp-workbench-confirm input { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--brand); }
+.mcp-workbench-confirm span { overflow-wrap: anywhere; }
+.mcp-workbench-error, .mcp-workbench-notice, .mcp-workbench-feedback { margin: 10px 0 0; overflow-wrap: anywhere; }
+.mcp-workbench-error, .mcp-workbench-notice { padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.mcp-workbench-error { color: var(--td-error-color-7); border-color: var(--td-error-color-3); background: var(--td-error-color-1); }
+.mcp-workbench-notice { background: var(--he-cap-surface); color: var(--muted); }
+.mcp-workbench-notice p { margin: 0 0 8px; }
+.mcp-workbench-feedback { color: var(--muted); font-size: 12px; }
+.mcp-workbench-report-list { min-width: 0; }
+.mcp-workbench-report-row { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, .85fr) auto; gap: 5px; margin: 0 0 6px; }
+.mcp-workbench-mini { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; background: var(--elevated); color: var(--brand); font: inherit; font-size: 12px; cursor: pointer; }
+.mcp-workbench-mini:hover:not(:disabled) { background: var(--brand-soft); }
+.mcp-workbench-result { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.mcp-workbench-result-head { justify-content: space-between; }
+.mcp-workbench-secret { margin-top: 10px; }
+.mcp-workbench-secret input { flex: 1 1 180px; }
+.mcp-workbench-share { display: grid; gap: 6px; margin-top: 10px; }
+.mcp-workbench-share label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; font-size: 12px; color: var(--muted); }
+.mcp-workbench-share input { flex: 1 1 140px; }
+.mcp-workbench-share a { color: var(--brand); }
+.mcp-workbench-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(138px, 100%), 1fr)); gap: 6px; margin: 10px 0 0; }
+.mcp-workbench-facts > div { min-width: 0; padding: 6px 8px; background: var(--he-cap-surface); border-radius: 5px; }
+.mcp-workbench-facts dt { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.mcp-workbench-facts dd { margin: 2px 0 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.mcp-workbench-data { margin-top: 10px; }
+.mcp-workbench-data select { margin-top: 4px; }
+.mcp-workbench-table { max-height: 330px; margin-top: 6px; overflow: auto; border: 1px solid var(--line); border-radius: 5px; }
+.mcp-workbench-table table { width: 100%; border-spacing: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+.mcp-workbench-table th { background: var(--he-cap-surface); position: sticky; top: 0; font-weight: 650; white-space: nowrap; }
+.mcp-workbench-table th, .mcp-workbench-table td { text-align: left; min-width: 80px; max-width: 250px; padding: 5px 7px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.mcp-workbench-raw { padding-top: 10px; }
+.mcp-workbench-raw summary { color: var(--brand); cursor: pointer; }
+.mcp-workbench-raw pre { max-height: 370px; padding: 8px; overflow: auto; background: var(--he-cap-surface); color: var(--text); font-size: 12px; border-radius: 5px; }
+.mcp-workbench-screenshots { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 8px; margin-top: 10px; }
+.mcp-workbench-screenshots figure { min-width: 0; margin: 0; padding: 5px; border: 1px solid var(--line); border-radius: 6px; }
+.mcp-workbench-screenshots img { display: block; width: 100%; height: 100px; object-fit: contain; background: var(--he-cap-surface); }
+.mcp-workbench-screenshots figcaption { margin-top: 4px; color: var(--muted); text-align: center; font-size: 12px; }
+@media (max-width: 700px) {
+  .mcp-workbench-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .mcp-workbench-tools { max-height: 180px; }
+  .mcp-workbench-main { padding: 0; }
+}
+@media (max-width: 430px) {
+  .mcp-workbench-report-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .mcp-workbench-report-row input:first-child { grid-column: 1 / -1; }
+}
+@media print { .mcp-workbench { display: none !important; } }

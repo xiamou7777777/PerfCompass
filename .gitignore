@@ -1,0 +1,67 @@
+# 本项目默认不发布运行时账号、配置、快照、下载或用户输入。
+/data/
+/downloads/
+/.dsh/
+mcp_connector.json
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+/reports.txt
+/links.txt
+/report_ids.txt
+/报告列表.txt
+/列表.txt
+*.xlsx
+*.xls
+*.xlsm
+
+# 本地依赖与缓存（不要忽略锁文件、源码、测试或第三方许可证）。
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+node_modules/
+.npm-cache/
+.vite/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 根目录打包输出、回退备份与日志；static/univer/ 是运行时输入，须保留。
+/build/
+/dist/
+/release-studio/
+*.log
+*.bak
+
+# 这些目录由本项目的浏览器/回归/验收脚本写入；不屏蔽 tests/ 本身。
+/tests/browser-profile*/
+/tests/artifacts/
+/tests/audit-*/
+/tests/final-connections-*/
+/tests/reg-*/
+/tests/regressions/
+/tests/release-stage/
+/tests/runtime-api/
+/univer/tests/artifacts/
+
+# 历史截图、验收记录和手册可能含业务数据：先审阅/脱敏再发布。
+# static/docs/manual.pdf 是界面手册；正式发布需用已审阅版本替换并放行此项。
+/docs/*.png
+/docs/manual/
+/docs/本次测试报告.md
+/docs/v59验收报告.md
+/static/docs/manual.pdf

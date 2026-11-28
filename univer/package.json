@@ -1,0 +1,29 @@
+{
+  "name": "perfdog-univer-workbench",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0",
+  "scripts": {
+    "build": "node scripts/licenses.mjs && vite build",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@univerjs/presets": "1.6.1",
+    "@univerjs/core": "1.6.1",
+    "@univerjs/sheets": "1.6.1",
+    "@univerjs/ui": "1.6.1",
+    "@univerjs/engine-render": "1.6.1",
+    "@univerjs/sheets-ui": "1.6.1",
+    "@univerjs/preset-sheets-core": "1.6.1",
+    "@univerjs/preset-sheets-filter": "1.6.1",
+    "@univerjs/preset-sheets-sort": "1.6.1",
+    "@univerjs/preset-sheets-hyper-link": "1.6.1",
+    "@univerjs/preset-sheets-conditional-formatting": "1.6.1",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "rxjs": "7.8.2"
+  },
+  "devDependencies": {
+    "vite": "6.4.1"
+  }
+}
