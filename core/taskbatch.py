@@ -96,6 +96,7 @@ def _sheet_title(base: str, used: set) -> str:
 def _summary_sheet(wb: Workbook, reports: List[ReportData], tables: Dict[str, Dict[str, Any]],
                    title: str) -> None:
     ws = wb.active
+    assert ws is not None  # export_task_xlsx 的新建工作簿一定含有首张工作表。
     ws.title = "汇总"
     ws.cell(row=1, column=1, value=title).font = Font(name=FONT, size=14, bold=True, color="1F3864")
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=7)
@@ -124,7 +125,8 @@ def _summary_sheet(wb: Workbook, reports: List[ReportData], tables: Dict[str, Di
 def export_task_xlsx(reports: List[ReportData], selections: List[Dict[str, Any]],
                      template: Dict[str, Any], aliases: Optional[Dict[str, str]] = None,
                      connections: Optional[Dict[str, str]] = None,
-                     title: str = "PerfDog 任务批量导出", split: bool = True) -> bytes:
+                     title: str = "PerfDog 任务批量导出", split: bool = True, *,
+                     failures: Optional[List[Dict[str, str]]] = None) -> bytes:
     """生成多工作表工作簿。reports 与 selections 一一对应（同一报告的所有 Label）。"""
     aliases = aliases or {}
     connections = connections or {}
@@ -133,9 +135,25 @@ def export_task_xlsx(reports: List[ReportData], selections: List[Dict[str, Any]]
     combined = build_table(reports, selections, template, aliases, connections)
     wb = Workbook()
     _summary_sheet(wb, reports, tables, title)
+    if failures:
+        # 只有明确接受部分结果才会到达这里；让转发出去的文件也能独立说明缺了什么。
+        missing = wb.create_sheet("缺失清单")
+        missing.append(["请求报告数", "成功报告数", "缺失报告数"])
+        missing.append([len(reports) + len(failures), len(reports), len(failures)])
+        missing.append([])
+        missing.append(["报告 ID", "来源账号", "未导出原因"])
+        for failure in failures:
+            missing.append([failure["report_id"], failure.get("account_alias") or failure.get("account_id") or "当前账号",
+                            failure["reason"]])
+        for header in (*missing[1], *missing[4]):
+            _hdr(header, "44546A")
+        for ci, width in enumerate((40, 22, 66), 1):
+            missing.column_dimensions[get_column_letter(ci)].width = width
+        missing.freeze_panes = "A5"
+        missing.auto_filter.ref = "A4:C%d" % missing.max_row
     ws = wb.create_sheet("性能数据")
     write_data_sheet(ws, combined, title, template)
-    used = {"汇总", "性能数据"}
+    used = set(wb.sheetnames)
     # 单报告表最多 30 张，避免一个任务几百份报告把 Excel 撑爆
     if split and 1 < len(reports) <= 30:
         for rep in reports:

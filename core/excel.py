@@ -294,21 +294,23 @@ def write_tiers_sheet(ws, template: Dict[str, Any], aliases: Dict[str, str]) -> 
 def write_compare_sheet(ws, compare: List[Dict[str, Any]], baseline_name: str) -> None:
     """「基线对比」工作表：每行是「某报告某场景某指标」相对基线的差值与变化率。"""
     ws.cell(row=1, column=1, value="基线：%s" % baseline_name).font = Font(name=FONT, size=11, bold=True, color="1F3864")
-    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=7)
-    headers = ["报告 · 场景", "指标", "基线值", "当前值", "差值", "变化率", ""]
-    for ci, h in enumerate(headers[:6], start=1):
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=8)
+    # 保留前六列的布局，末尾补可读名称和精确行标识，避免同名场景/账号混淆。
+    headers = ["报告 · 场景", "指标", "基线值", "当前值", "差值", "变化率", "使用的基线", "基线行标识"]
+    for ci, h in enumerate(headers, start=1):
         _hdr(ws.cell(row=2, column=ci, value=h), "44546A")
     r = 3
     for item in compare:
         vals = [item["row"], item["metric"], item["base"], item["cur"], item["diff"],
-                (item["pct"] / 100.0) if item["pct"] is not None else None]
+                (item["pct"] / 100.0) if item["pct"] is not None else None,
+                item.get("baseline_label") or baseline_name, item.get("baseline_key")]
         for ci, v in enumerate(vals, start=1):
             c = ws.cell(row=r, column=ci, value=v)
             c.font = Font(name=FONT, size=10)
             c.border = BORDER
             if ci == 6:
                 c.number_format = "0.0%"     # 变化率按百分比显示
-            elif ci >= 3:
+            elif 3 <= ci <= 5:
                 c.number_format = "0.00"
             if ci == 6 and item.get("better"):
                 # 变好/变差用底色区分，和网页一致
@@ -316,7 +318,7 @@ def write_compare_sheet(ws, compare: List[Dict[str, Any]], baseline_name: str) -
                               color="006100" if item["better"] == "better" else "9C0006")
                 c.fill = PatternFill("solid", fgColor="C6EFCE" if item["better"] == "better" else "FFC7CE")
         r += 1
-    for ci, w in enumerate([40, 30, 12, 12, 12, 12], start=1):
+    for ci, w in enumerate([40, 30, 12, 12, 12, 12, 44, 42], start=1):
         ws.column_dimensions[get_column_letter(ci)].width = w
     ws.freeze_panes = "A3"
 

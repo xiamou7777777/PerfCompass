@@ -5,7 +5,7 @@
     python -m PyInstaller --noconfirm --clean perfdog.spec
 
 要点说明：
-  1. datas：收录 static/ 和作为后备手册的根 README.md。运行时从 sys._MEIPASS 读取。
+  1. datas：收录 static/ 和作为当前版本使用说明的根 README.md。运行时从 sys._MEIPASS 读取。
   2. hiddenimports：uvicorn 的动态导入（loops/protocols/lifespan）PyInstaller
      静态分析看不到，必须显式收集，否则 exe 启动会 ModuleNotFoundError。
   3. excludes：排除完全用不到的大库，减小体积。

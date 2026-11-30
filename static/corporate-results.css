@@ -115,7 +115,14 @@
 .cc-result-preview .empty-next { margin-top: 4px; }
 .cc-result-preview .table-loading { min-height: 176px; }
 
+.task-export-errors { max-height: 13rem; overflow: auto; padding-inline-start: 1.6rem; overflow-wrap: anywhere; }
+.preview-pages { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.preview-pages label { white-space: nowrap; }
+.preview-pages input { width: 4.2em; padding: 3px; border: 1px solid var(--line); border-radius: 4px; font: inherit; }
+/* 工作簿模式只在截图/打印时临时创建原表。保持可测尺寸，但不挤动当前编辑区。 */
+@media screen { .cc-result-preview .output-staging { position: absolute; visibility: hidden; pointer-events: none; } }
 @media print {
+  .univer-frame, .univer-switch, .univer-output-note { display: none !important; }
   .cc-result-summary, .cc-result-preview-bar { display: none !important; }
   .cc-result-preview { border: 0; border-radius: 0; margin: 0; }
 }

@@ -547,7 +547,9 @@ def save_report_set(uid: str, item: Dict[str, Any]) -> Dict[str, Any]:
         "report_accounts": report_accounts,
         "selection": [],
         "template": sanitize_template(item.get("template") or {}, platform),
-        "baseline": (str(item.get("baseline") or "")[:120]),
+        # 新格式是「账号|报告|场景」；保留旧主基线的「报告|场景」以便恢复时迁移。
+        "baseline": (str(item.get("baseline") or "")[:180]),
+        "device_baseline_keys": [],
         "filters": {},
         "updated_at": int(time.time()),
     }
@@ -570,6 +572,19 @@ def save_report_set(uid: str, item: Dict[str, Any]) -> Dict[str, Any]:
         clean["selection"].append(selection_item)
         if len(clean["selection"]) >= 300:
             break
+    device_keys = item.get("device_baseline_keys", [])
+    if not isinstance(device_keys, list) or len(device_keys) > 300:
+        raise ValueError("报告集最多支持 300 个设备基线")
+    valid_reports = set(report_ids)
+    seen = set()
+    for key in device_keys:
+        parts = key.split("|", 2) if isinstance(key, str) else []
+        if (len(parts) != 3 or len(key) > 180 or parts[1] not in valid_reports
+                or not parts[2] or (parts[0] and not _account_id(parts[0]))):
+            raise ValueError("报告集中的设备基线行标识无效")
+        if key not in seen:
+            clean["device_baseline_keys"].append(key)
+            seen.add(key)
     f = item.get("filters")
     if not isinstance(f, dict):
         f = {}

@@ -29,6 +29,25 @@ const WORK_PLATFORMS = [
 ];
 function clone(v) { return JSON.parse(JSON.stringify(v)); }
 
+// 这里记的是浏览器本次操作到 DOM 更新的耗时，不是上游测速。每项只留最近一次，
+// 方便在性能面板区分启动、拉报告和生成结果；不记录报告名、行内容或账号，也不上传。
+function recordWorkspaceTime(name, start) {
+  try {
+    const p = window.performance;
+    if (!p?.measure) return;
+    const entry = 'PerfCompass:' + name;
+    p.clearMeasures(entry); p.measure(entry, {start, end:p.now()});
+  } catch (_) { /* 旧浏览器没有 User Timing Level 3，不影响正常出表。 */ }
+}
+
+function initialPreviewPageSize() {
+  try {
+    const size = localStorage.getItem('pd_preview_page_size');
+    if (size !== null && ['0','50','100','200'].includes(size)) return Number(size);
+  } catch (_) { /* 存储不可用时，这次仍可手动切换。 */ }
+  return 50;
+}
+
 function sidebarIsNarrow() {
   return typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 840px)').matches;
 }
@@ -108,6 +127,22 @@ function styleCss(st) {
   return s;
 }
 function normDev(s) { return String(s || '').replace(/\s+/g, '').toLowerCase(); }
+function baselineRowKey(row) { return row.key || [row.account_id || '', row.report_id, row.label_id].join('|'); }
+function baselineRef(row) { return {key:baselineRowKey(row), report_id:row.report_id, label_id:row.label_id}; }
+function baselineDevices(row) {
+  // 使用原始型号避免两个型号共享同一显示别名；无型号的数据才用设备名。
+  return String(row.device_model || row.device || '').split(/[;,，；]/).map(normDev).filter(Boolean);
+}
+function indexBaselineRows(rows) {
+  const result = new Map();
+  for (const row of rows) {
+    result.set(baselineRowKey(row), row);
+    const legacy = row.report_id + '|' + row.label_id;
+    // 旧报告集的键没有账号，只有唯一命中时才能升级，不能默选另一个来源。
+    result.set(legacy, result.has(legacy) ? null : row);
+  }
+  return result;
+}
 function debounce(fn, ms) {
   let t;
   return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
@@ -413,7 +448,7 @@ const TEMPLATE = `
           <t-button theme="primary" :disabled="!pickedCount || resolving" :loading="resolving" @click="addPicked"><pd-icon name="plus" /> 添加选中报告（{{ pickedCount }}）</t-button>
           <t-button size="small" variant="outline" @click="pickPage">全选本页</t-button>
           <t-button size="small" variant="outline" :loading="casePickingAll" @click="pickAll">全选全部结果</t-button>
-          <t-button size="small" variant="outline" :loading="taskExporting" @click="exportTask">导出本任务</t-button>
+          <t-button size="small" variant="outline" :loading="taskExporting" @click="exportTask()">导出本任务</t-button>
           <t-button size="small" variant="text" :disabled="!pickedCount" @click="clearPicked">清空选择</t-button>
           <span v-if="pickedCount" class="hint">已选 {{ pickedCount }} 个（可跨页，最多 300）</span>
         </div>
@@ -597,9 +632,10 @@ const TEMPLATE = `
             <div class="cc-result-export-panel" role="group" aria-label="Excel 导出">
               <span class="cc-result-control-title" aria-hidden="true">Excel 导出</span>
               <div class="result-main-actions">
-                <span v-if="table && !tableLoading" class="hint excel-export-count">将导出 {{ visibleRows.length }} 行 × {{ excelVisibleColumns.length }} 列</span>
-                <t-button variant="outline" :disabled="tableLoading || !table || !table.rows.length || exporting" @click="openExcelExportDlg"><pd-icon name="sliders" /> 导出选项</t-button>
-                <t-button theme="primary" :disabled="tableLoading || !visibleRows.length || !excelVisibleColumns.length || exporting" :loading="exporting && !exportDlg" @click="exportExcel()"><pd-icon name="download" /> 导出 Excel</t-button>
+                <span v-if="table && !tableLoading" class="hint excel-export-count">报告数据 {{ visibleRows.length }} 行 × {{ excelVisibleColumns.length }} 列</span>
+                <t-button variant="outline" :disabled="tableLoading || !table || !table.rows.length || exporting" @click="openExcelExportDlg"><pd-icon name="sliders" /> 报告导出选项</t-button>
+                <t-button v-if="resultRenderer === 'legacy'" theme="primary" :disabled="tableLoading || !visibleRows.length || !excelVisibleColumns.length || exporting" :loading="exporting && !exportDlg" @click="exportExcel()"><pd-icon name="download" /> 导出报告数据</t-button>
+                <t-button v-else theme="primary" :disabled="!univerHasBook || univerBusy || tableLoading || !visibleRows.length || exporting" :loading="exporting && !exportDlg" @click="requestWorkbookExport"><pd-icon name="download" /> 导出工作簿（含分析页）</t-button>
               </div>
             </div>
           </div>
@@ -620,7 +656,7 @@ const TEMPLATE = `
               <div class="row wrap result-option-controls">
                 <t-select v-model="baselineKey" :options="baselineOptions" aria-label="基线" filterable clearable style="width:250px" />
                 <t-select v-model="baselineKeys" :options="baselineOptions.filter(o=>o.value)" aria-label="多基线" multiple filterable clearable style="width:250px"
-                          placeholder="多基线（按设备匹配）" title="可添加多个基线；同一设备优先匹配自己的基线" />
+                          placeholder="多基线（按设备匹配）" title="按设备型号匹配，同型号取所选第一条；无匹配时用主基线，不自动匹配场景" />
                 <t-button size="small" variant="outline" :disabled="!table" @click="openCompare">对比视图</t-button>
               </div>
             </details>
@@ -665,11 +701,11 @@ const TEMPLATE = `
         </button>
       </div>
       <div v-if="table && table.rows.length" class="univer-switch row wrap" role="group" aria-label="结果表引擎">
-        <t-button size="small" :theme="resultRenderer === 'univer' ? 'primary' : 'default'" @click="switchResultRenderer('univer')">Univer 工作簿</t-button>
-        <t-button size="small" :theme="resultRenderer === 'legacy' ? 'primary' : 'default'" @click="switchResultRenderer('legacy')">原表（兼容模式）</t-button>
-        <span class="hint" v-if="resultRenderer === 'univer'">{{ univerStatus || '首次打开正在加载离线组件…' }}</span>
+        <t-button size="small" :theme="resultRenderer === 'legacy' ? 'primary' : 'default'" :aria-pressed="resultRenderer === 'legacy'" @click="switchResultRenderer('legacy')">原表预览</t-button>
+        <t-button size="small" :theme="resultRenderer === 'univer' ? 'primary' : 'default'" :aria-pressed="resultRenderer === 'univer'" @click="switchResultRenderer('univer')">Univer 工作簿</t-button>
+        <span class="hint" role="status" v-if="resultRenderer === 'univer'">{{ univerStatus || (visibleRows.length ? '首次打开正在加载离线组件…' : '选择场景后可打开工作簿') }}</span>
       </div>
-      <p v-if="resultRenderer === 'univer' && table && table.rows.length" class="hint univer-output-note">工作簿内可调整格式、边框、排序、筛选；分析页可写公式。工作簿修改请用下方「导出工作簿」；上方 Excel、PNG、打印与分享仍输出原始报告视图。切换报告/模板/外部筛选会打开对应的独立本机工作簿。</p>
+      <p v-if="resultRenderer === 'univer' && table && table.rows.length" class="hint univer-output-note">要带走公式和分析页，用「导出工作簿（含分析页）」。要导出报告的行列，用「报告导出选项」；PNG、打印、分享也按原表。切换报告或筛选前会先保存当前工作簿。</p>
       <div v-if="tableLoading" class="table-loading"><t-loading size="small" text="正在生成表格…" /></div>
       <div v-else-if="!table || !table.rows.length" class="empty-state">
         <pd-icon name="chart" :size="42" />
@@ -678,7 +714,7 @@ const TEMPLATE = `
         <a v-if="!activeReports.length" class="empty-next" href="#workspace-import">去添加报告</a>
         <a v-else class="empty-next" href="#workspace-reports">去选择场景</a>
       </div>
-      <div v-else v-show="resultRenderer === 'legacy' || pngCaptureRows" class="table-wrap" ref="tableWrap" role="region" aria-label="性能结果表" tabindex="0">
+      <div v-else-if="resultRenderer === 'legacy' || pngCaptureRows || printCaptureRows" class="table-wrap" :class="{'output-staging':resultRenderer !== 'legacy'}" ref="tableWrap" role="region" aria-label="性能结果表" tabindex="0">
         <table class="res" :class="{ 'no-group': freezeCol >= 0, 'wrap-text': tpl.wrap_text }" :style="tableStyle">
           <thead>
             <!-- 冻结列时隐藏分组表头：分组单元格跨列，无法单独吸附，会错位 -->
@@ -714,7 +750,7 @@ const TEMPLATE = `
             <tr v-if="!pageRows.length">
               <td :colspan="visibleColCount" class="empty-cell">没有符合搜索 / 筛选条件的行</td>
             </tr>
-            <tr v-for="(row,ri) in pageRows" :key="row.report_id + ':' + row.label_id"
+            <tr v-for="(row,ri) in pageRows" :key="row.key || (row.report_id + ':' + row.label_id)"
                 :class="{ 'base-row': row.isBaseline }" :style="rowStyle">
               <td v-if="showRowNo" class="rn" :class="{fz: freezeCol >= 0}">{{ pageOffset + ri + 1 }}</td>
               <td v-for="(cell,ci) in row.cells" :key="ci" v-show="!isHidden(columns[ci])"
@@ -735,22 +771,27 @@ const TEMPLATE = `
                            :aria-label="'查看全文：' + columns[ci].label" title="查看全文"
                            @mousedown.stop @click.stop="openTableCellDetail(columns[ci], cell)"><pd-icon name="eye" :size="14" /></button>
                 </div>
-                <div v-if="cell.diff != null" class="diff" :class="cell.diff_cls">{{ fmtDiff(ci, cell) }}</div>
+                 <div v-if="cell.diff != null" class="diff" :class="cell.diff_cls" :title="'对比基线：' + row.baseLabel">{{ fmtDiff(ci, cell) }}</div>
               </td>
             </tr>
           </tbody>
         </table>
       </div>
-      <iframe v-if="univerMounted && user && table && table.rows.length" v-show="resultRenderer === 'univer' && !tableLoading"
+      <p v-if="resultRenderer === 'univer' && !visibleRows.length && !tableLoading && (univerDirty || table?.rows.length)" class="hint" role="status">当前没有匹配行。{{ univerDirty ? '下方保留着上一次的草稿，可先备份或保存。' : '清除筛选后可继续查看工作簿。' }}</p>
+      <iframe v-if="univerMounted && user" v-show="resultRenderer === 'univer' && (univerBlocked || (!tableLoading && (visibleRows.length > 0 || univerDirty)))"
               :key="(multiMode ? workspaceId : user.uid) + ':' + multiMode" ref="univerFrame" class="univer-frame"
-              src="/static/univer/index.html?v=71" title="Univer 性能分析工作簿" allow="clipboard-read; clipboard-write"></iframe>
+              src="/static/univer/index.html?v=73" title="Univer 性能分析工作簿" allow="clipboard-read; clipboard-write"></iframe>
       <div v-if="resultRenderer === 'legacy' && !tableLoading && table && table.rows.length" class="row between table-foot">
         <span class="hint">共 {{ table.rows.length }} 行<span v-if="visibleRows.length !== table.rows.length">，筛选后 {{ visibleRows.length }} 行</span></span>
         <div class="row">
           <span class="hint">每页</span>
           <t-select v-model="pageSize" :options="pageSizeOptions" aria-label="每页行数" style="width:110px" @change="page = 1" />
-          <t-pagination v-if="pageSize && visibleRows.length > pageSize" :current="page" :total="visibleRows.length"
-                        :page-size="pageSize" :show-total="false" @change="p=>page=p.current" />
+          <nav v-if="pageSize && pageCount > 1" class="preview-pages" aria-label="原表分页">
+            <t-button size="small" variant="outline" :disabled="page <= 1" @click="page--">上一页</t-button>
+            <label>第 <input type="number" min="1" :max="pageCount" step="1" :value="page" aria-label="跳转到原表页码"
+                      @change="jumpPreviewPage($event.target)" @keydown.enter="$event.target.blur()"> / {{ pageCount }} 页</label>
+            <t-button size="small" variant="outline" :disabled="page >= pageCount" @click="page++">下一页</t-button>
+          </nav>
         </div>
       </div>
       </div>
@@ -1199,7 +1240,7 @@ const TEMPLATE = `
       </t-radio-group>
       <span class="hint">对比指标</span>
       <t-select v-model="cmpMetricIds" :options="cmpMetricOptions" multiple filterable clearable class="w-360" placeholder="默认前 5 个数值指标" />
-      <span class="hint">基线：{{ baselineKey ? '主基线（同设备优先多基线）' : '未选择' }}</span>
+      <span class="hint">设备基线 {{ deviceBaselineRows.length }} 条 · {{ baselineRow ? '未匹配时使用主基线' : '无主基线，未匹配行不比较' }}</span>
     </div>
     <p class="hint">每个指标相对基线计算 Δ；绿=更好、红=更差（按指标好坏方向判定）。</p>
     <div v-if="!compareGroups.length" class="empty-state boxed"><div class="es-title">没有可对比的数据</div><div class="es-sub">先添加报告并选择基线；基线与自身不参与对比。</div></div>
@@ -1207,14 +1248,14 @@ const TEMPLATE = `
       <div class="cmp-head">{{ g.name }} <span class="hint">{{ g.rows.length }} 行</span></div>
       <table class="grid cmp-table">
         <thead><tr>
-          <th>报告 · 场景</th><th>基线场景</th><th>胜负</th>
+          <th>报告 · 场景</th><th>使用的基线</th><th>胜负</th>
           <th v-for="m in g.rows[0].metrics" :key="m.id">{{ m.group }} · {{ m.label }}</th>
         </tr></thead>
         <tbody>
-          <tr v-for="r in g.rows" :key="r.row.report_id + ':' + r.row.label_id">
-            <td class="cmp-name">{{ r.row.cells[0].t }}</td>
-            <td>{{ r.base ? (r.base.cells[1] ? r.base.cells[1].t : '—') : '—' }}</td>
-            <td><span class="hint">胜 {{ r.win }} / 负 {{ r.lose }}</span></td>
+          <tr v-for="r in g.rows" :key="r.row.key || (r.row.report_id + ':' + r.row.label_id)">
+            <td class="cmp-name">{{ baselineTitle(r.row) }}</td>
+            <td :title="r.base && r.base.key">{{ r.base ? baselineTitle(r.base) : '未匹配' }}</td>
+            <td><span v-if="r.base" class="hint">胜 {{ r.win }} / 负 {{ r.lose }}</span><span v-else>—</span></td>
             <td v-for="m in r.metrics" :key="m.id" :class="m.cls" :title="m.id">
               <span>{{ m.v == null ? '—' : m.v }}</span>
               <span v-if="m.diff != null" class="cmp-diff">Δ{{ m.diff > 0 ? '+' : '' }}{{ Math.round(m.diff*100)/100 }}<template v-if="m.pct != null">（{{ m.pct > 0 ? '+' : '' }}{{ Math.round(m.pct*10)/10 }}%）</template></span>
@@ -1223,6 +1264,24 @@ const TEMPLATE = `
         </tbody>
       </table>
     </div>
+  </t-dialog>
+
+  <!-- 任务部分成功不是普通下载成功：保留清单，让用户看清、重试或明确接受缺失。 -->
+  <t-dialog :visible="!!taskExportIssue" header="任务报告未全部就绪" :footer="false" width="min(560px, 94vw)"
+            :close-on-overlay-click="false" @close="!taskExporting && (taskExportIssue = null)">
+    <template v-if="taskExportIssue">
+      <p v-if="taskExportIssue.detail.detail" role="alert">{{ taskExportIssue.detail.detail }}</p>
+      <p role="status">请求 {{ taskExportIssue.detail.requested }} 份，成功 {{ taskExportIssue.detail.succeeded }} 份，失败 {{ taskExportIssue.detail.failed }} 份。尚未下载文件。</p>
+      <ul class="task-export-errors" aria-label="缺失报告">
+        <li v-for="item in taskExportIssue.detail.failures" :key="(item.account_id || '') + '|' + item.report_id"><span v-if="item.account_alias">{{ item.account_alias }} · </span>{{ item.report_id }}：{{ item.reason }}</li>
+      </ul>
+      <p class="hint">重试会复用已成功加载的报告。如仅导出成功项，Excel 会附上缺失清单；名单发生变化时需要重新确认。</p>
+      <div class="dlg-foot row wrap">
+        <t-button variant="text" :disabled="taskExporting" @click="taskExportIssue=null">取消</t-button>
+        <t-button v-if="taskExportIssue.detail.succeeded" variant="outline" :disabled="taskExporting" @click="exportTask('partial')">仅导出成功的 {{ taskExportIssue.detail.succeeded }} 份</t-button>
+        <t-button theme="primary" :loading="taskExporting" @click="exportTask('retry')">重试失败项</t-button>
+      </div>
+    </template>
   </t-dialog>
 
   <!-- 调整导出范围；所见范围与实际请求共用同一份行、列计算。 -->
@@ -1292,6 +1351,7 @@ const TEMPLATE = `
 
 /* ------------------------------------------------------------------ 应用 */
 const app = createApp({
+  mixins: [WorkbookBridge],
   template: TEMPLATE,
   data() {
     return {
@@ -1328,9 +1388,8 @@ const app = createApp({
       workspaceNavSeq: 0,
       workspaceLayout: initialWorkspaceLayout(),
       tableCellDetail: null,
-      // Univer is loaded lazily and never receives the token or the parent API client.
-      resultRenderer: localStorage.getItem('pd_result_renderer') === 'legacy' ? 'legacy' : 'univer',
-      univerMounted: false, univerReady: false, univerBusy: false, univerStatus: '',
+      // 先给第一次使用的人一张轻量原表；曾主动选择工作簿的用户仍直接进工作簿。
+      resultRenderer: localStorage.getItem('pd_result_renderer') === 'univer' ? 'univer' : 'legacy',
 
       // 报告
       reports: [],
@@ -1477,8 +1536,9 @@ const app = createApp({
       baselineKey: '',        // 主基线（导出/对比视图用）
       pngLoading: false,
       pngCaptureRows: false,
+      printCaptureRows: false,
       page: 1,
-      pageSize: 0,            // 0=不分页
+      pageSize: initialPreviewPageSize(), // 0 仍代表用户主动选择“不分页”；不改变全量 Excel 的范围。
       colsDlg: false,
       colsDraft: {},
       colsSearch: '',
@@ -1538,6 +1598,7 @@ const app = createApp({
       snapResult: null,
       // 任务级批量导出
       taskExporting: false,
+      taskExportIssue: null,
       taskSplit: true,
     };
   },
@@ -1666,35 +1727,30 @@ const app = createApp({
       return Math.max(1, Math.ceil(this.visibleRows.length / this.pageSize));
     },
     pageOffset() {
-      if (!this.pageSize || this.pngCaptureRows) return 0;
+      if (!this.pageSize || this.pngCaptureRows || this.printCaptureRows) return 0;
       return (Math.min(this.page, this.pageCount) - 1) * this.pageSize;
     },
     pageRows() {
       const rows = this.displayRows;
-      if (!this.pageSize || this.pngCaptureRows) return rows;
+      if (!this.pageSize || this.pngCaptureRows || this.printCaptureRows) return rows;
       return rows.slice(this.pageOffset, this.pageOffset + this.pageSize);
     },
     /** 多基线：每台设备都优先用自己的基线行；没有设备基线时回落到主基线 */
+    baselineIndex() { return indexBaselineRows(this.table?.rows || []); },
+    deviceBaselineRows() {
+      return [...new Set(this.baselineKeys.map(k => this.baselineIndex.get(k)).filter(Boolean))];
+    },
     baselineMap() {
-      const map = {};
-      if (!this.table || !this.baselineKeys.length) return map;
-      const byKey = {};
-      this.table.rows.forEach(r => { byKey[r.report_id + '|' + r.label_id] = r; });
-      this.baselineKeys.forEach(k => {
-        const b = byKey[k];
-        if (!b) return;
-        const devs = [b.device, b.device_model].join(';');
-        devs.split(/[;,，；]/).forEach(d => { const n = normDev(d); if (n && !map[n]) map[n] = b; });
-      });
+      const map = new Map();
+      for (const row of this.deviceBaselineRows) {
+        for (const code of baselineDevices(row)) if (!map.has(code)) map.set(code, row);
+      }
       return map;
     },
     baselineRow() {
-      if (!this.table || !this.baselineKey) return null;
-      const i = this.baselineKey.lastIndexOf('|');
-      const rid = this.baselineKey.slice(0, i);
-      const lid = this.baselineKey.slice(i + 1);
-      return this.table.rows.find(r => r.report_id === rid && String(r.label_id) === lid) || null;
+      return this.baselineKey ? this.baselineIndex.get(this.baselineKey) || null : null;
     },
+    baselineColumnIds() { return Object.fromEntries((this.table?.columns || []).map((c, i) => [c.id, i])); },
     /** 指标元信息（好/坏方向），基线对比上色用 */
     metricMeta() {
       const map = {};
@@ -1707,8 +1763,7 @@ const app = createApp({
     baselineOptions() {
       if (!this.table) return [{ label: '不对比', value: '' }];
       return [{ label: '不对比', value: '' }].concat(this.table.rows.map(r => ({
-        label: (r.cells[0].t || '') + ' · ' + (r.cells[1].t || ''),
-        value: r.report_id + '|' + r.label_id,
+        label: this.baselineTitle(r), value: baselineRowKey(r),
       })));
     },
     freezeOptions() {
@@ -1802,23 +1857,21 @@ const app = createApp({
     searchActive() { return this.searchTokens.length > 0; },
     /** 基线行被「行筛选」隐藏时提示一下，避免用户以为差值没生效 */
     baselineHidden() {
-      const b = this.baselineRow;
-      if (!b) return false;
-      return !this.visibleRows.some(r => r.report_id === b.report_id && String(r.label_id) === String(b.label_id));
+      const selected = [this.baselineRow, ...this.deviceBaselineRows].filter(Boolean);
+      if (!selected.length) return false;
+      const visible = new Set(this.visibleRows.map(baselineRowKey));
+      return selected.some(r => !visible.has(baselineRowKey(r)));
     },
     /** 渲染用：在 visibleRows 基础上给非基线行追加差值（不改原始数据，复制仍是纯值） */
     displayRows() {
       const rows = this.visibleRows;
       if (!this.baselineKeys.length && !this.baselineKey) return rows;
-      const seen = {};
       return rows.map(row => {
         const base = this.baselineFor(row);
         if (!base) return row;
-        const bkey = base.report_id + '|' + base.label_id;
-        if (row.report_id === base.report_id && String(row.label_id) === String(base.label_id)) {
+        if (baselineRowKey(row) === baselineRowKey(base)) {
           return Object.assign({}, row, { isBaseline: true });
         }
-        seen[bkey] = (seen[bkey] || 0) + 1;
         const cells = row.cells.map((c, ci) => {
           const col = this.columns[ci];
           if (!col || col.kind !== 'metric' || typeof c.v !== 'number') return c;
@@ -1832,7 +1885,7 @@ const app = createApp({
           else if (good === 'low') cls = diff < 0 ? 'better' : diff > 0 ? 'worse' : '';
           return Object.assign({}, c, { diff, pct, diff_cls: cls });
         });
-        return Object.assign({}, row, { cells, baseLabel: base.cells[1] ? base.cells[1].t : '' });
+        return Object.assign({}, row, { cells, baseLabel: this.baselineTitle(base) });
       });
     },
     copyPreviewHtml() {
@@ -1881,7 +1934,8 @@ const app = createApp({
       return name + '_' + this.activePlatform + '_' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes()) + '.xlsx';
     },
     univerData() {
-      if (!this.table || this.tableLoading || !this.visibleRows.length || !this.excelVisibleColumns.length) return null;
+      // 仅把 iframe 隐藏并不够：深度监听仍会拷贝/遍历所有单元格。原表模式不构造投影。
+      if (this.resultRenderer !== 'univer' || !this.table || this.tableLoading || !this.visibleRows.length || !this.excelVisibleColumns.length) return null;
       const entries = this.excelVisibleColumns;
       const rows = this.visibleRows.map(r => Object.assign({}, r, {cells: entries.map(e => r.cells[e.index])}));
       return {
@@ -1901,7 +1955,7 @@ const app = createApp({
       const selected = this.excelScope('selection');
       return [
         { value: 'filtered', label: '筛选后的全部行', hint: '不限当前页，与一键导出一致' },
-        { value: 'page', label: '当前页', hint: this.pageSize ? '只导出当前看到的这一页' : '未分页，与筛选后的全部行相同' },
+        { value: 'page', label: '当前页', hint: this.pageSize ? '只导出原表预览的第 ' + Math.min(this.page,this.pageCount) + ' 页（每页 ' + this.pageSize + ' 行）' : '原表未分页，与筛选后的全部行相同' },
         { value: 'selection', label: '仅导出选区', hint: '只保留框选行和对应的可见列', disabled: !selected.rows.length || !selected.columns.length },
         { value: 'all', label: '未筛选全部行', hint: '忽略筛选，仍保留排序与显示列' },
       ];
@@ -2182,9 +2236,11 @@ const app = createApp({
         throw new Error(d || '未登录');
       }
       if (!res.ok) {
-        let d = res.statusText;
-        try { d = (await res.json()).detail || d; } catch (e) { /* 忽略 */ }
-        throw new Error(d);
+        let data;
+        try { data = await res.json(); } catch (_) { /* 代理也可能返回非 JSON 的错误页。 */ }
+        const error = new Error(data?.detail || res.statusText);
+        if (res.status === 409 && data?.code === 'task_export_incomplete') error.taskIssue = data;
+        throw error;
       }
       return raw ? res : res.json();
     },
@@ -2264,6 +2320,7 @@ const app = createApp({
           const u = await this.validateAccount(a.token);
           checked.push({ account_id: u.uid, alias: a.alias || u.name || ('账号' + (checked.length + 1)), token: a.token });
         }
+        if (!await this.prepareWorkbookLeave()) return;
         this.cancelReportResolution();
         this.accounts = checked;
         for (const a of this.accounts) a.alias = this.accountLabel(a);
@@ -2325,6 +2382,7 @@ const app = createApp({
     },
     async disableMulti() {
       if (!this.accounts.length) return;
+      if (!await this.prepareWorkbookLeave()) return;
       this.cancelReportResolution();
       this.multiMode = false;
       this.accountStats = null;
@@ -2359,6 +2417,7 @@ const app = createApp({
       this.tokenMsg = '验证中…';
       this.tokenErr = false;
       const old = this.token;
+      if (old !== v && !await this.prepareWorkbookLeave()) { this.logging = false; return; }
       if (old !== v) this.cancelReportResolution();
       this.token = v;
       try {
@@ -2406,7 +2465,8 @@ const app = createApp({
       this.platformDrafts = {};
       await this.loadTemplates(true);
     },
-    logout() {
+    async logout() {
+      if (!await this.prepareWorkbookLeave()) return;
       this.cancelReportResolution();
       this.cancelCaseRequests(true);
       if (this._tableAbort) this._tableAbort.abort();
@@ -2801,6 +2861,7 @@ const app = createApp({
      */
     async resolveReports(inputs, password, presetSel, force = false, restoring = false, accountMap = null, importUnchanged = null) {
       if (this._reportsAbort) return false;
+      const started = performance.now();
       const navigation = this.workspaceNavSeq;
       const platformVersion = this.platformRequestSeq;
       const controller = new AbortController();
@@ -2828,6 +2889,7 @@ const app = createApp({
           }
         });
         this.reports = Array.from(reports.values());
+        if (r.reports?.length) this.$nextTick(() => { if (!signal.aborted) recordWorkspaceTime('报告列表更新', started); });
         this.errors = r.errors || [];
         const platforms = [...new Set((r.reports || []).map(rep => rep.platform))];
         this.resolveMsg = '成功 ' + (r.reports || []).length + ' 个' + (this.errors.length ? '，失败 ' + this.errors.length + ' 个' : '')
@@ -3176,7 +3238,7 @@ const app = createApp({
       let clone;
       try {
         const render = await this.loadPngRenderer();
-        if (this.table !== table || this.tableLoading || !this.visibleRows.length || !this.$refs.tableWrap) {
+        if (this.table !== table || this.tableLoading || !this.visibleRows.length) {
           throw new Error('表格已变化，请重新导出');
         }
         if (tooManyCells()) throw new Error(tooLarge);
@@ -3188,6 +3250,7 @@ const app = createApp({
           const wrap = this.$refs.tableWrap;
           if (this.table !== table || this.tableLoading || !wrap) throw new Error('表格已变化，请重新导出');
           clone = wrap.cloneNode(true);
+          clone.classList.remove('output-staging');
         } finally {
           this.pngCaptureRows = false;
         }
@@ -3253,32 +3316,11 @@ const app = createApp({
       if (mode === 'univer') this.scheduleUniver();
       else this.$nextTick(this.measureCols);
     },
-    scheduleUniver() {
-      clearTimeout(this._univerSyncTimer);
-      this._univerSyncTimer = setTimeout(() => this.syncUniver(), 180);
-    },
-    async syncUniver() {
-      if (!this.user || this.resultRenderer !== 'univer' || !this.univerData) return;
-      if (!this.univerMounted) { this.univerMounted = true; await this.$nextTick(); }
-      const win = this.$refs.univerFrame && this.$refs.univerFrame.contentWindow;
-      if (!win || !this.univerReady) return;
-      const payload = clone(this.univerData), key = JSON.stringify(payload);
-      if (key === this._univerSentKey) return;
-      this._univerSentKey = key;
-      this._univerBody = clone(this.excelExportBody('filtered'));
-      this.univerBusy = true; this.univerStatus = '正在打开工作簿…';
-      win.postMessage({channel:'perfdog-univer-v1', type:'load', payload}, location.origin);
-    },
-    onUniverMessage(event) {
-      const frame = this.$refs.univerFrame;
-      if (event.origin !== location.origin || !frame || event.source !== frame.contentWindow || event.data?.channel !== 'perfdog-univer-v1') return;
-      const data = event.data;
-      if (data.type === 'ready') { this.univerReady = true; this._univerSentKey = null; this.syncUniver(); }
-      else if (data.type === 'loaded') { this.univerBusy = false; this.univerStatus = '原始值保护 · 本机工作簿'; }
-      else if (data.type === 'dirty') this.univerStatus = '工作簿未保存（自动保存到本机）';
-      else if (data.type === 'saved') this.univerStatus = '工作簿已保存到本机';
-      else if (data.type === 'error') { this.univerBusy = false; this.univerStatus = data.message; }
-      else if (data.type === 'export' && !this.univerBusy) this.exportUniver(data.snapshot);
+    jumpPreviewPage(input) {
+      // 输入完成才翻页。不把清空输入时的空串当作第 0 页，也不允许过界留下空白表。
+      const n = Number(input.value);
+      if (input.value !== '' && Number.isInteger(n)) this.page = Math.min(this.pageCount, Math.max(1,n));
+      input.value = String(this.page);
     },
     async exportUniver(snapshot) {
       if (this.exporting || !this._univerBody) return;
@@ -3317,6 +3359,7 @@ const app = createApp({
       if (this._tableAbort) this._tableAbort.abort();
       const seq = ++this.tableRequestSeq;
       const controller = new AbortController(); this._tableAbort = controller;
+      const started = performance.now();
       this.tableLoading = true;
       const promise = (async () => {
         try {
@@ -3329,7 +3372,10 @@ const app = createApp({
             this.toast('生成表格失败：' + e.message, 'error');
           }
         } finally {
-          if (seq === this.tableRequestSeq) this.tableLoading = false;
+          if (seq === this.tableRequestSeq) {
+            this.tableLoading = false;
+            if (this.table) this.$nextTick(() => { if (seq === this.tableRequestSeq) recordWorkspaceTime('结果表更新', started); });
+          }
           if (this._tablePending && this._tablePending.seq === seq) this._tablePending = null;
         }
       })();
@@ -3397,9 +3443,16 @@ const app = createApp({
       return (this.sorts[i].dir > 0 ? '↑' : '↓') + (this.sorts.length > 1 ? String(i + 1) : '');
     },
     baselineFor(row) {
-      const devs = String(row.device || '').split(/[;,，；]/).map(normDev);
-      for (const d of devs) if (this.baselineMap[d]) return this.baselineMap[d];
+      if (this.baselineMap.size) {
+        for (const code of baselineDevices(row)) if (this.baselineMap.has(code)) return this.baselineMap.get(code);
+      }
       return this.baselineRow;
+    },
+    baselineTitle(row) {
+      const text = id => row.cells[this.baselineColumnIds[id]]?.t;
+      const account = text('info:account') || baselineRowKey(row).split('|')[0];
+      return [text('info:case_name') || row.report_id, text('info:label') || String(row.label_id),
+        row.device_model || row.device, account].filter(Boolean).join(' · ');
     },
     colStyle(c) {
       if (!c) return {};
@@ -3741,7 +3794,8 @@ const app = createApp({
         row_keys: data.rows.map(r => r.key || '|' + r.report_id + '|' + r.label_id),
         column_ids: data.columns.map(({column}) => column.id),
         include_auxiliary: fromPreview ? this.exportAuxiliary : true,
-        baseline: base ? { key: base.key, report_id: base.report_id, label_id: base.label_id } : null,
+        baseline: base ? baselineRef(base) : null,
+        device_baselines: name === 'selection' ? [] : this.deviceBaselineRows.map(baselineRef),
       };
     },
     async exportExcel(scopeName) {
@@ -3937,10 +3991,13 @@ const app = createApp({
       }, this.tpl.print || {});
       this.printDlg = true;
     },
-    applyPrint() {
+    async applyPrint() {
       this.tpl = Object.assign({}, this.tpl, { print: Object.assign({}, this.printDraft) });
       this.printDlg = false;
-      this.setDirty();
+      // 纸张设置要随模板保存，但不改变行列或数值。此处若复用 setDirty()，会在
+      // window.print() 前进入 tableLoading，把已生成的原表替换成「正在生成表格」。
+      this.dirty = true;
+      this.saveSession();
       // 网页打印的 @page 不能从 Vue 模板动态传，这里注入一条临时样式；
       // Excel/快照使用同一份 print 配置，三处版式保持一致。
       let st = document.getElementById('pd-print-page');
@@ -3948,7 +4005,10 @@ const app = createApp({
       const margin = this.printDraft.margin === 'narrow' ? '8mm' : '12mm';
       st.textContent = '@page{size:A4 ' + (this.printDraft.orientation === 'portrait' ? 'portrait' : 'landscape') + ';margin:' + margin + '}';
       this.toast('打印设置已应用，正在打开打印预览…');
-      setTimeout(() => window.print(), 250);
+      // 打印只在此时准备全部筛选行；工作簿模式也打印原表，不打印空容器或分析页画布。
+      this.printCaptureRows = true;
+      try { await this.$nextTick(); window.print(); }
+      finally { this.printCaptureRows = false; }
     },
 
     /* ---------------- 报告集 ---------------- */
@@ -3977,7 +4037,8 @@ const app = createApp({
         report_accounts: this.activeReports.reduce((m, r) => { if (r.account_id) m[r.report_id] = r.account_id; return m; }, {}),
         selection: this.currentSelection(),
         template: this.tpl,
-        baseline: this.baselineKey,
+        baseline: this.baselineRow ? baselineRowKey(this.baselineRow) : '',
+        device_baseline_keys: this.deviceBaselineRows.map(baselineRowKey),
         filters: {
           tableSearch: this.tableSearch, onlyFail: this.onlyFail, colFilters: this.colFilters,
           sorts: this.sorts, hidden_columns: this.tpl.hidden_columns || [],
@@ -4059,6 +4120,15 @@ const app = createApp({
           throw new Error('无法生成报告集的完整预览');
         }
 
+        // 所有基线在新表中验证成功以后才替换工作区；丢失/歧义时保留原状态。
+        const index = indexBaselineRows(table?.rows || []);
+        const restoredKey = key => {
+          const row = index.get(key);
+          if (!row) throw new Error('保存的基线已无法唯一匹配，请检查报告及场景');
+          return baselineRowKey(row);
+        };
+        const primaryKey = s.baseline ? restoredKey(s.baseline) : '';
+        const deviceKeys = (s.device_baseline_keys || []).map(restoredKey);
         const remaining = this.reports.filter(rep => rep.platform !== platform);
         if (remaining.some(rep => newSelections.has(rep.report_id))) throw new Error('报告与其他平台的现有记录冲突');
         const sel = Object.fromEntries(remaining.map(rep => [rep.report_id, this.selOf(rep)]).concat([...newSelections]));
@@ -4077,8 +4147,8 @@ const app = createApp({
         this.sorts = clone(f.sorts || []);
         this.freezeCol = Number.isInteger(f.freezeCol) ? f.freezeCol : -1;
         this.page = 1;
-        this.baselineKey = s.baseline || '';
-        this.baselineKeys = [];  // 报告集只保存主基线，不能沿用旧报告的设备基线。
+        this.baselineKey = primaryKey;
+        this.baselineKeys = deviceKeys;
         this.catalog = null; this.referenceReportId = restored[0].report_id;
         this.saveSession();
         this.refreshCatalog();
@@ -4150,9 +4220,18 @@ const app = createApp({
     },
 
     /* ---------------- 任务级批量导出 ---------------- */
-    async exportTask() {
+    taskExportContext() {
+      // 不保存 Token；仅用身份、任务、平台判断异步回包是否还属于当前界面。
+      return JSON.stringify([this.user?.uid, this.multiMode, this.workspaceId, this.accounts.map(a=>a.account_id), this.taskId, this.activePlatform]);
+    },
+    async exportTask(action = '') {
+      if (this.taskExporting) return;
       if (!this.user) return this.toast('请先登录', 'error');
       if (!this.taskId) return this.toast('请先在「按任务选择」里选择一个任务', 'error');
+      const context = this.taskExportContext(), previous = this.taskExportIssue;
+      if (action && (!previous || previous.context !== context)) {
+        this.taskExportIssue = null; return this.toast('任务或账号已变化，请重新导出当前任务', 'error');
+      }
       const filters = {
         case_name: this.caseName.trim(), project_name: this.caseProject,
         devices: (this.caseDevice || '').trim(), app_versions: this.caseAppVersion,
@@ -4162,22 +4241,28 @@ const app = createApp({
       };
       const taskKey = typeof this.taskId === 'string' && this.taskId.includes(':') ? this.taskId : '';
       const taskId = taskKey ? 0 : Number(this.taskId || 0);
+      // 恢复操作沿用首次展示清单时的筛选和模板；指纹必须来自最近一次 409，不能替用户跳过核对。
+      const body = previous && action ? previous.body : clone({platform:this.activePlatform, task_id:taskId,
+        task_key:taskKey, filters, all_pages:true, max_cases:300, split:this.taskSplit, template:this.tpl, whole:false, whole_only:false});
       this.taskExporting = true;
       try {
         const res = await this.api(this.multiPath('/api/task-export'), {
           method: 'POST', raw: true,
-          body: {
-            platform: this.activePlatform, task_id: taskId, task_key: taskKey, filters,
-            all_pages: true, max_cases: 300, split: this.taskSplit,
-            template: this.tpl, whole: false, whole_only: false,
-          },
+          body: action === 'partial' ? {...body,allow_partial:true,confirmation:previous.detail.confirmation} : body,
         });
         const blob = await res.blob();
+        if (this.taskExportContext() !== context) return;
+        this.taskExportIssue = null;
         const cd = res.headers.get('Content-Disposition') || '';
         const mm = cd.match(/filename\*=UTF-8''([^;]+)/);
         triggerDownload(blob, mm ? decodeURIComponent(mm[1]) : 'PerfDog_任务导出.xlsx');
-        this.toast('已导出 ' + (res.headers.get('X-Report-Count') || '') + ' 份报告');
-      } catch (e) { this.toast('任务导出失败：' + e.message, 'error'); }
+        const ok = res.headers.get('X-Report-Count'), wanted = res.headers.get('X-Report-Requested') || ok;
+        this.toast('已导出 ' + ok + '/' + wanted + ' 份报告' + (Number(res.headers.get('X-Report-Failed')) ? '，文件含缺失清单' : ''));
+      } catch (e) {
+        if (this.taskExportContext() !== context) return;
+        if (e.taskIssue) this.taskExportIssue = {context,body,detail:e.taskIssue};
+        else this.toast('任务导出失败：' + e.message, 'error');
+      }
       finally { this.taskExporting = false; }
     },
 
@@ -4641,8 +4726,10 @@ const app = createApp({
     token() { this.mcpDlg = false; },
     univerData: {deep: true, handler() { this.scheduleUniver(); }},
     resultRenderer(mode) { if (mode === 'univer') this.scheduleUniver(); },
-    user() { this.univerMounted = false; this.univerReady = false; this._univerSentKey = null; this._univerBody = null; },
-    workspaceId() { this.univerMounted = false; this.univerReady = false; this._univerSentKey = null; this.scheduleUniver(); },
+    'user.uid'() { this.taskExportIssue = null; this.resetWorkbookFrame(); this.scheduleUniver(); },
+    workspaceId() { this.taskExportIssue = null; this.resetWorkbookFrame(); this.scheduleUniver(); },
+    pageSize(size) { try { localStorage.setItem('pd_preview_page_size',String(size)); } catch (_) { /* 本次选择仍有效。 */ } },
+    pageCount(max) { if (this.page > max) this.page = max; },
     // 冻结列或表格数据变化后，重新量一下每列左偏移（sticky left 需要）
     freezeCol() { this.$nextTick(this.measureCols); },
     'tpl.hidden_columns'() { this.$nextTick(this.measureCols); },
@@ -4671,6 +4758,11 @@ const app = createApp({
   mounted() {
     // 调试钩子：控制台里可直接用 __PD_APP__ 查看状态（不影响正常使用）
     window.__PD_APP__ = this;
+    this.$nextTick(() => recordWorkspaceTime('工作台就绪', 0));
+    this._beforePrint = () => { this.printCaptureRows = true; };
+    this._afterPrint = () => { this.printCaptureRows = false; };
+    window.addEventListener('beforeprint', this._beforePrint);
+    window.addEventListener('afterprint', this._afterPrint);
     this._onResize = debounce(() => this.measureCols(), 200);
     window.addEventListener('resize', this._onResize);
     window.addEventListener('mousemove', this.onMouseMove);
@@ -4693,6 +4785,8 @@ const app = createApp({
     this.cancelCaseRequests();
     if (this._tableAbort) this._tableAbort.abort();
     window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('beforeprint', this._beforePrint);
+    window.removeEventListener('afterprint', this._afterPrint);
     window.removeEventListener('mousemove', this.onMouseMove);
     window.removeEventListener('mouseup', this.onMouseUp);
     window.removeEventListener('keydown', this.onKeydown);

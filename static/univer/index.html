@@ -1,6 +1,6 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PerfDog · Univer 工作簿</title>  <script type="module" crossorigin src="/static/univer/assets/index-DRj0IboA.js"></script>
-  <link rel="stylesheet" crossorigin href="/static/univer/assets/index-Bs1uI2Pn.css">
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PerfDog · Univer 工作簿</title>  <script type="module" crossorigin src="/static/univer/assets/index-CesElHho.js"></script>
+  <link rel="stylesheet" crossorigin href="/static/univer/assets/index-C0xgDpcS.css">
 </head>
 <body>
   <div id="bar">
@@ -11,6 +11,11 @@
     <button id="import" disabled>恢复 JSON</button><input id="file" type="file" accept=".json" hidden>
     <label id="plain-copy-label" title="勾选后 Ctrl+C 只复制显示文字和数值（保留行列）；不带字体、底色、边框、公式或超链接。不携带源样式，目标软件如何排版由其粘贴规则决定。"><input id="plain-copy" type="checkbox" disabled>不带样式复制</label>
     <span id="state" role="status">等待工作台数据…</span>
+  </div>
+  <div id="recovery" hidden>
+    <span id="recovery-message" role="alert"></span>
+    <button id="retry-save">重试保存</button><button id="backup-draft">备份当前草稿 JSON</button>
+    <button id="keep-draft" hidden>留在当前工作簿</button><button id="discard-draft" hidden>放弃修改并继续</button>
   </div>
   <div id="notice">整列移动：先点 A/B/C 列字母，再拖动同一列字母到目标位置。「原始数据」只允许报告列重排，数值与增删仍受保护；编辑、计算、合并请用「分析」页。保存仅在当前浏览器，不上传 Token。</div>
   <div id="app"></div>

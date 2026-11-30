@@ -426,7 +426,8 @@ class ReportStore:
                     bucket.pop(k, None)
 
     def load_many(self, token: str, inputs: Iterable[str], password: str = "",
-                  use_local_config: bool = False, force: bool = False) -> Tuple[List[ReportData], List[Dict[str, str]]]:
+                  use_local_config: bool = False, force: bool = False, *,
+                  safe_errors: bool = False) -> Tuple[List[ReportData], List[Dict[str, str]]]:
         uid = user_id(token or "local")
         refs: List[Tuple[str, str, str]] = []  # (kind, value, source)
         seen_refs = set()
@@ -487,10 +488,20 @@ class ReportStore:
                 return rep, None
             except McpAuthError:
                 raise
-            except (McpError, McpToolError, ValueError) as exc:
-                return None, {"input": source, "error": str(exc)}
-            except Exception as exc:  # 网络抖动、超时等，不让单个报告拖垮整批
-                return None, {"input": source, "error": "%s: %s" % (type(exc).__name__, exc)}
+            except Exception as exc:  # 单份报告失败不终止其它报告；身份失效仍由上层统一处理。
+                if safe_errors:
+                    # 任务导出的缺失清单可能随 Excel 转发，不写入上游原始错误或带凭据的链接。
+                    if isinstance(exc, McpToolError):
+                        detail = "报告不可读取，请检查原报告是否存在、访问权限及分享限制。"
+                    elif isinstance(exc, (McpError, requests.RequestException)):
+                        detail = "读取报告时连接失败，请检查网络或稍后重试。"
+                    else:
+                        detail = "无法解析报告数据，请检查原报告后重试。"
+                elif isinstance(exc, (McpError, McpToolError, ValueError)):
+                    detail = str(exc)
+                else:
+                    detail = "%s: %s" % (type(exc).__name__, exc)
+                return None, {"input": source, "error": detail}
 
         # 第 2 步：并发抓取。pool.map 保持输入顺序，所以表格行序和用户粘贴顺序一致。
         results: List[ReportData] = []
@@ -540,7 +551,8 @@ class ReportStore:
                 out.append(rep.for_account(aid, by_aid[aid]["alias"]))
         return out
 
-    def require(self, token: str, rids: Iterable[str], use_local_config: bool = False) -> List[ReportData]:
+    def require(self, token: str, rids: Iterable[str], use_local_config: bool = False, *,
+                failure_reasons: Optional[Dict[str, str]] = None) -> List[ReportData]:
         """按 id 取报告对象；缓存里没有（或已过期）的自动补抓。
 
         用于「点导出时进程重启过」这类场景：前端只持有 report_id，
@@ -548,12 +560,14 @@ class ReportStore:
         """
         uid = user_id(token or "local")
         rids = list(dict.fromkeys(rids))
-        missing = [r for r in rids if not self.get(uid, r)]
+        # 本次操作保留已命中对象，不依赖补抓期间可能被逐出的缓存条目。
+        available = {rid: rep for rid in rids if (rep := self.get(uid, rid)) is not None}
+        missing = [rid for rid in rids if rid not in available]
         if missing:
-            self.load_many(token, missing, use_local_config=use_local_config)
-        out = []
-        for r in rids:
-            rep = self.get(uid, r)
-            if rep:
-                out.append(rep)
-        return out
+            if failure_reasons is None:
+                fetched, _ = self.load_many(token, missing, use_local_config=use_local_config)
+            else:
+                fetched, errors = self.load_many(token, missing, use_local_config=use_local_config, safe_errors=True)
+                failure_reasons.update({item["input"]: item["error"] for item in errors})
+            available.update((rep.report_id, rep) for rep in fetched)
+        return [available[rid] for rid in rids if rid in available]

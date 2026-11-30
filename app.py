@@ -77,7 +77,7 @@ from core import snapshot as SNAP  # noqa: E402
 from core import storage  # noqa: E402
 from core import taskbatch  # noqa: E402
 from core.cache import RequestCache  # noqa: E402
-from core.compare import annotate_cells, baseline_of, compare_rows, row_label  # noqa: E402
+from core.compare import annotate_cells_by_baseline, baselines_for, compare_rows_by_baseline, row_label  # noqa: E402
 from core.excel import export_xlsx  # noqa: E402
 from core.univer_excel import export_univer_xlsx  # noqa: E402
 from core.fetch import ReportStore, check, make_client, user_id  # noqa: E402
@@ -306,9 +306,9 @@ def index():
 
 @app.get("/guide")
 def guide():
-    """优先显示随包手册；精简分发没有 PDF 时，直接显示 UTF-8 README。"""
+    """显示与本版本一起维护的使用说明，避免升级后仍打开旧 PDF；旧分发保留 PDF 回退。"""
     base = resource_dir()
-    for name, mime in (("static/docs/manual.pdf", "application/pdf"), ("README.md", "text/plain")):
+    for name, mime in (("README.md", "text/plain"), ("static/docs/manual.pdf", "application/pdf")):
         path = os.path.join(base, name)
         if os.path.isfile(path):
             return FileResponse(path, media_type=mime, headers={"Content-Disposition": "inline",
@@ -548,8 +548,10 @@ def _table_ctx(ctx: Dict[str, Any], body: Dict[str, Any]):
     # 只把本次选择涉及的报告放进缓存键：给别的报告改标记不应让当前表格缓存失效
     connections = {r.report_id: all_connections[r.report_id]
                    for r in reps if r.report_id in all_connections}
-    base = body.get("baseline") or {}
-    key = _cache_key(uid, platform, selection, template, base, aliases, connections,
+    # 设备基线的先后顺序有含义：同型号选了两条时取第一条，不能当作无序集合缓存。
+    primary = body.get("baseline") or None
+    devices = body.get("device_baselines")
+    key = _cache_key(uid, platform, selection, template, {"primary": primary, "devices": devices}, aliases, connections,
                      [(r.report_id, r.account_id, r.account_alias, r.fetched_at) for r in reps])
     now = time.time()
     with _TABLE_CACHE_LOCK:
@@ -557,18 +559,17 @@ def _table_ctx(ctx: Dict[str, Any], body: Dict[str, Any]):
         cached = hit[1] if hit and now - hit[0] < _TABLE_TTL else None
     # 大表深拷贝放锁外；命中不重新写缓存，不让 TTL 永久续期。
     tbl = copy.deepcopy(cached) if cached is not None else build_table(reps, selection, template, aliases, connections)
-    base_row = baseline_of(tbl, str(base.get("report_id") or ""), base.get("label_id"),
-                           key=str(base.get("key") or "")) if base.get("key") or base.get("report_id") else None
+    baselines = baselines_for(tbl, primary, devices)
     if cached is None:
-        if base_row:
-            annotate_cells(tbl, base_row)
+        if baselines:
+            annotate_cells_by_baseline(tbl, baselines)
         stored = copy.deepcopy(tbl)
         with _TABLE_CACHE_LOCK:
             if len(_TABLE_CACHE) > 120:
                 for k, _ in sorted(_TABLE_CACHE.items(), key=lambda kv: kv[1][0])[:40]:
                     _TABLE_CACHE.pop(k, None)
             _TABLE_CACHE[key] = (now, stored)
-    return tbl, template, aliases, base_row
+    return tbl, template, aliases, baselines
 
 
 def _table(token: str, body: Dict[str, Any]):
@@ -871,17 +872,16 @@ def _export_result(ctx: Dict[str, Any], body: Dict[str, Any]) -> StreamingRespon
             raise ValueError("%s 必须是列表，不可为空值" % key)
     if "row_keys" in body and "only_rows" in body:
         raise ValueError("导出不能同时指定 row_keys 和 only_rows")
-    tbl, tpl, aliases, base_row = _table_ctx(ctx, body)
-    baseline_name = row_label(tbl, base_row) if base_row else ""
-    column_ids = body.get("column_ids")
-    if base_row:
-        # 基线即使不在当前页也可用于对比，但它的列必须投影到同一顺序。
-        base_row = output_view(dict(tbl, rows=[base_row]), tpl, column_ids=column_ids)["rows"][0]
-    tbl = output_view(tbl, tpl, body.get("only_rows"), row_keys=body.get("row_keys"), column_ids=column_ids)
+    full, tpl, aliases, baselines = _table_ctx(ctx, body)
+    baseline_name = ("按设备匹配，详见每行基线" if body.get("device_baselines") else
+                     row_label(full, next(iter(baselines.values()))) if baselines else "")
+    # 先在完整数据中定基线，再裁剪需要交付的行列；翻页、隐藏或换列序都不能改变差值。
+    tbl = output_view(full, tpl, body.get("only_rows"), row_keys=body.get("row_keys"), column_ids=body.get("column_ids"))
     if not tbl["rows"]:
         raise HTTPException(status_code=400, detail="没有可导出的数据行")
     title = str(body.get("title") or "PerfDog 性能数据")[:80]
-    compare = compare_rows(tbl, base_row) if base_row else None
+    # include_auxiliary 只控制阈值/档位说明。是否对比由基线决定，框选请求不附基线。
+    compare = compare_rows_by_baseline(tbl, baselines, source=full) if baselines else None
     data = export_xlsx(tbl, tpl, aliases, title, compare=compare, baseline_name=baseline_name,
                        include_auxiliary=include_auxiliary)
     # 与前端预览一致：过滤 Windows 非法字符，为扩展名留 5 个字符；中文由 RFC 5987 保留。
@@ -942,7 +942,20 @@ _PLATFORM_CODE = {v: k for k, v in PLATFORM_CODES.items()}
 
 @app.post("/api/task-export")
 def task_export(body: Dict[str, Any] = Body(...), x_perfdog_token: Optional[str] = Header(None)):
-    token = need_token(x_perfdog_token)
+    return _task_export_result(_ctx(x_perfdog_token), body)
+
+
+def _task_export_confirmation(accounts, owners, succeeded_ids) -> str:
+    """确认的是本次范围和缺失项，不是身份凭证。所有报告仍需在请求账号下重新核对。"""
+    import hashlib
+    scope = [sorted(a["account_id"] for a in accounts),
+             sorted((aid, rid, rid in succeeded_ids) for rid, aid in owners.items())]
+    raw = json.dumps(scope, ensure_ascii=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _task_export_result(ctx: Dict[str, Any], body: Dict[str, Any], *, multi_route: bool = False):
+    """只在选中的账号下核对每份报告；部分结果要经过显式确认才能生成工作簿。"""
     platform = storage.platform_name(body.get("platform") or "Android")
     code = _PLATFORM_CODE.get(platform, 0)
     filters = body.get("filters")
@@ -953,28 +966,83 @@ def task_export(body: Dict[str, Any] = Body(...), x_perfdog_token: Optional[str]
         max_cases = max(1, min(300, int(body.get("max_cases") or 300)))
     except (TypeError, ValueError):
         max_cases = 300
-    cases = taskbatch.list_cases(token, task_id=int(body.get("task_id") or 0), platform=code,
-                                 filters=allowed, all_pages=body.get("all_pages", True) is not False,
-                                 max_cases=max_cases)
-    if not cases:
+    task_id = int(body.get("task_id") or 0)
+    targets = ctx["accounts"]
+    task_key = str(body.get("task_key") or "").strip() if multi_route else ""
+    if task_key:
+        parts = task_key.split(":", 1)
+        if len(parts) != 2 or not parts[1].isdigit():
+            raise ValueError("任务标识不正确")
+        targets = [a for a in targets if a["account_id"] == parts[0]]
+        task_id = int(parts[1])
+
+    owners: Dict[str, str] = {}
+    reps = []
+    failures = []
+    try:
+        for account in targets:
+            cases = taskbatch.list_cases(account["token"], task_id=task_id, platform=code, filters=allowed,
+                                         all_pages=body.get("all_pages", True) is not False, max_cases=max_cases)
+            # 保留原有跨账号去重和顺序：同一 ID 只尝试首个列出它的账号，不借其它账号的缓存。
+            rids = []
+            for case in cases:
+                rid = str(case.get("report_id") or "").strip()
+                if rid and rid not in owners:
+                    owners[rid] = account["account_id"]
+                    rids.append(rid)
+            reasons: Dict[str, str] = {}
+            loaded = {r.report_id: r for r in STORE.require(account["token"], rids, failure_reasons=reasons)}
+            for rid in rids:
+                rep = loaded.get(rid)
+                if rep is not None and rep.platform == platform:
+                    reps.append(rep.for_account(account["account_id"], account["alias"]) if multi_route else rep)
+                    continue
+                reason = ("报告实际平台与当前导出平台不符。" if rep is not None else
+                          reasons.get(rid, "未取得报告数据，请检查原报告后重试。"))
+                # 列表来自上游；异常的 URL、查询串等不能跟着缺失清单进入日志或共享文件。
+                display_id = (rid if len(rid) <= 80 and all(c.isascii() and (c.isalnum() or c in "-_") for c in rid)
+                              else "无效报告 ID")
+                failures.append({"report_id": display_id, "account_id": account["account_id"] if multi_route else "",
+                                 "account_alias": account["alias"] if multi_route else "", "reason": reason})
+    except McpAuthError:
+        raise HTTPException(status_code=401, detail="账号验证失败，请重新验证所选账号后再导出。") from None
+    except McpToolError:
+        raise HTTPException(status_code=400, detail="无法读取任务报告列表，请检查任务及账号权限。") from None
+    except (McpError, RequestException):
+        raise HTTPException(status_code=502, detail="无法读取任务报告列表，请检查网络后重试。") from None
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=502, detail="任务报告列表或报告数据格式异常，无法核对完整性，请稍后重试。") from None
+
+    if not owners:
         raise HTTPException(status_code=400, detail="当前任务/筛选条件下没有报告")
-    rids = [c["report_id"] for c in cases]
-    reps = STORE.require(token, rids)
-    reps = [r for r in reps if r.platform == platform]
-    if not reps:
-        raise HTTPException(status_code=400, detail="这些报告不属于当前平台")
+    if failures:
+        confirmation = _task_export_confirmation(targets, owners, {r.report_id for r in reps})
+        if not reps or body.get("allow_partial") is not True or body.get("confirmation") != confirmation:
+            detail = "有报告未能导出，尚未生成文件。"
+            if not reps:
+                detail = "未成功读取任何报告，尚未生成文件。"
+            elif body.get("allow_partial") is True:
+                detail = ("报告范围或失败项已变化，请核对最新清单后再确认。" if body.get("confirmation")
+                          else "请先核对当前缺失清单，再确认部分导出。")
+            return JSONResponse(status_code=409, content={
+                "code": "task_export_incomplete", "detail": detail, "confirmation": confirmation,
+                "requested": len(owners), "succeeded": len(reps), "failed": len(failures), "failures": failures,
+            })
     template = storage.sanitize_template(body.get("template") or {}, platform)
     selections = taskbatch.selections_for(reps, whole=bool(body.get("whole")),
                                           whole_only=bool(body.get("whole_only")))
-    settings = storage.get_settings(user_id(token))
+    settings = storage.get_settings(ctx["settings_uid"])
+    title = str(body.get("title") or ("PerfDog %s 任务批量导出" % platform))[:80]
     data = taskbatch.export_task_xlsx(
         reps, selections, template,
         aliases=settings.get("aliases") or {},
         connections=settings.get("connections") or {},
-        title=str(body.get("title") or ("PerfDog %s 任务批量导出" % platform))[:80],
-        split=body.get("split", True) is not False)
+        title=title + ("（部分导出）" if failures else ""),
+        split=body.get("split", True) is not False, failures=failures)
+    default_name = "%s_%s任务批量导出%s_%s" % (platform, "多账号" if multi_route else "",
+                                             "_部分" if failures else "", _dt.datetime.now().strftime("%Y%m%d_%H%M"))
     fname = "".join(ch for ch in (str(body.get("filename") or "").strip()
-                                  or "%s_任务批量导出_%s" % (platform, _dt.datetime.now().strftime("%Y%m%d_%H%M")))
+                                  or default_name)
                     if ch not in '\\/:*?"<>|')[:80]
     if not fname.lower().endswith(".xlsx"):
         fname += ".xlsx"
@@ -982,7 +1050,8 @@ def task_export(body: Dict[str, Any] = Body(...), x_perfdog_token: Optional[str]
         (data[i:i + 65536] for i in range(0, len(data), 65536)),
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": "attachment; filename*=UTF-8''%s" % quote(fname),
-                 "X-Report-Count": str(len(reps))})
+                 "X-Report-Count": str(len(reps)), "X-Report-Requested": str(len(owners)),
+                 "X-Report-Failed": str(len(failures))})
 
 
 # ---------------------------------------------------------------------------
@@ -1068,61 +1137,7 @@ def multi_task_export(body: Dict[str, Any] = Body(...),
                       x_perfdog_token: Optional[str] = Header(None),
                       x_perfdog_accounts: Optional[str] = Header(None),
                       x_perfdog_workspace: Optional[str] = Header(None)):
-    ctx = _ctx(x_perfdog_token, x_perfdog_accounts, x_perfdog_workspace)
-    platform = storage.platform_name(body.get("platform") or "Android")
-    code = _PLATFORM_CODE.get(platform, 0)
-    filters = body.get("filters")
-    if not isinstance(filters, dict):
-        filters = {}
-    allowed = {k: filters.get(k) for k in taskbatch.CASE_FILTER_KEYS if filters.get(k) not in (None, "", 0)}
-    try:
-        max_cases = max(1, min(300, int(body.get("max_cases") or 300)))
-    except (TypeError, ValueError):
-        max_cases = 300
-    task_key = str(body.get("task_key") or "").strip()
-    targets = ctx["accounts"]
-    task_id = int(body.get("task_id") or 0)
-    if task_key:
-        parts = task_key.split(":", 1)
-        if len(parts) != 2 or not parts[1].isdigit():
-            raise ValueError("任务标识不正确")
-        targets = [a for a in targets if a["account_id"] == parts[0]]
-        task_id = int(parts[1])
-    pairs: List[Tuple[str, str]] = []
-    rid_seen = set()
-    for account in targets:
-        cases = taskbatch.list_cases(account["token"], task_id=task_id, platform=code,
-                                     filters=allowed, all_pages=body.get("all_pages", True) is not False,
-                                     max_cases=max_cases)
-        for case in cases:
-            rid = case["report_id"]
-            if rid not in rid_seen:
-                rid_seen.add(rid)
-                pairs.append((rid, account["account_id"]))
-    reps = STORE.require_many(ctx["accounts"], pairs)
-    reps = [r for r in reps if r.platform == platform]
-    if not reps:
-        raise HTTPException(status_code=400, detail="当前任务/筛选条件下没有报告")
-    template = storage.sanitize_template(body.get("template") or {}, platform)
-    selections = taskbatch.selections_for(reps, whole=bool(body.get("whole")),
-                                          whole_only=bool(body.get("whole_only")))
-    settings = storage.get_settings(ctx["settings_uid"])
-    data = taskbatch.export_task_xlsx(
-        reps, selections, template,
-        aliases=settings.get("aliases") or {},
-        connections=settings.get("connections") or {},
-        title=str(body.get("title") or ("PerfDog %s 任务批量导出" % platform))[:80],
-        split=body.get("split", True) is not False)
-    fname = "".join(ch for ch in (str(body.get("filename") or "").strip()
-                                  or "%s_多账号任务批量导出_%s" % (platform, _dt.datetime.now().strftime("%Y%m%d_%H%M")))
-                    if ch not in '\\/:*?"<>|')[:80]
-    if not fname.lower().endswith(".xlsx"):
-        fname += ".xlsx"
-    return StreamingResponse(
-        (data[i:i + 65536] for i in range(0, len(data), 65536)),
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": "attachment; filename*=UTF-8''%s" % quote(fname),
-                 "X-Report-Count": str(len(reps))})
+    return _task_export_result(_ctx(x_perfdog_token, x_perfdog_accounts, x_perfdog_workspace), body, multi_route=True)
 
 
 def _snap_headers() -> Dict[str, str]:

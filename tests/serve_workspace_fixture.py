@@ -8,10 +8,51 @@ from pathlib import Path
 from unittest.mock import patch
 
 
+LARGE_CASE_IDS = range(3001, 3021)
+
+
+def large_records(report_type):
+    """Stable synthetic Android reports; each case ID and UUID resolve to the same object."""
+    records = {}
+    for index, number in enumerate(LARGE_CASE_IDS):
+        rid = "00000000-0000-4000-8000-%012d" % number
+        rep = report_type(rid)
+        rep.platform = "Android"
+        rep.meta = {"case_name": "大表回归 %02d" % (index + 1), "device": "演示设备 %d" % (index % 3 + 1),
+                    "app_version": "1.0.%d" % index, "duration_sec": 500}
+        for scene in range(50):
+            fps = 60 - (index + scene) % 16
+            stats = {"fps_avg": fps, "fps_1_percent_low": fps - 5, "fps_min": fps - 10,
+                     "ftime_stability_avg": 5 + scene % 7, "cpu_avg": 30 + index,
+                     "mem_use_avg": 500 + scene, "mem_use_max": 600 + scene}
+            rep.labels.append({"id": "s%02d" % (scene + 1), "name": "场景 %02d" % (scene + 1),
+                               "start": scene * 10, "end": (scene + 1) * 10, "duration": 10, "stats": stats})
+        rep.all_stats = dict(rep.labels[0]["stats"])
+        records[str(number)] = records[rid] = rep
+    return records
+
+
+FIXTURE_DIAGNOSTICS = """<details><summary>大表夹具诊断（只读）</summary>
+<button type="button" id="fixture-read">读取当前显示指标</button>
+<output id="fixture-output" aria-live="polite">尚未读取</output></details>
+<script>
+document.getElementById('fixture-read').addEventListener('click', () => {
+  const rows = document.querySelectorAll('table.res tbody tr').length;
+  const frames = document.querySelectorAll('iframe.univer-frame').length;
+  const resources = performance.getEntriesByType('resource').filter(e => new URL(e.name).pathname.startsWith('/static/univer/')).length;
+  const times = performance.getEntriesByType('measure').filter(e => e.name.startsWith('PerfCompass:'))
+    .map(e => e.name + '=' + e.duration.toFixed(1) + ' ms').join('，');
+  document.getElementById('fixture-output').textContent = '原表 DOM 行数=' + rows + '；工作簿 iframe=' + frames
+    + '；父页工作簿资源请求=' + resources + '；浏览器 User Timing：' + (times || '尚无记录');
+});
+</script>"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8875)
-    port = parser.parse_args().port
+    parser.add_argument("--large", action="store_true", help="增加 20 份各 50 个场景的合成报告和只读诊断页")
+    args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     with tempfile.TemporaryDirectory(prefix="perfdog-ui-fixture-") as data:
         os.environ["PERFDOG_DATA_DIR"] = data
@@ -35,6 +76,17 @@ def main():
             rep.labels = [{"id": "scene", "name": label, "start": 5, "end": 42, "duration": 37,
                            "stats": dict(rep.all_stats)}]
             records[str(number)] = records[rid] = rep
+
+        if args.large:
+            from fastapi.responses import HTMLResponse
+            records.update(large_records(fetch.ReportData))
+
+            @web.app.get("/fixture/large", include_in_schema=False)
+            def diagnostic_page():
+                # 只在本回环夹具添加；读取真实页面的 DOM/Performance，不触发登录或业务动作。
+                html = (Path(web.STATIC) / "index.html").read_text(encoding="utf-8")
+                return HTMLResponse(html.replace("<body>", "<body>" + FIXTURE_DIAGNOSTICS, 1),
+                                    headers={"Cache-Control": "no-store"})
 
         def validate(token):
             if token != demo_token:
@@ -66,7 +118,11 @@ def main():
         with patch.object(web, "cached_call", test_call), patch.object(web.STORE, "load_many", test_reports), \
                 patch.object(web, "make_client", forbid_network), patch.object(fetch, "make_client", forbid_network):
             print("Offline fixture only: mcp_offline_demo; cases 101, 102 (Android), 201 (iOS)", flush=True)
-            uvicorn.run(web.app, host="127.0.0.1", port=port)
+            if args.large:
+                print("Large fixture: 20 Android reports x 50 scenes, http://127.0.0.1:%d/fixture/large" % args.port,
+                      flush=True)
+                print("Paste these case IDs, one per line:\n" + "\n".join(map(str, LARGE_CASE_IDS)), flush=True)
+            uvicorn.run(web.app, host="127.0.0.1", port=args.port)
 
 
 if __name__ == "__main__":

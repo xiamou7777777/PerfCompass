@@ -59,7 +59,7 @@ Thumbs.db
 /univer/tests/artifacts/
 
 # 历史截图、验收记录和手册可能含业务数据：先审阅/脱敏再发布。
-# static/docs/manual.pdf 是界面手册；正式发布需用已审阅版本替换并放行此项。
+# 当前版本的界面手册使用 README.md；历史或定制 PDF 不随源码上传。
 /docs/*.png
 /docs/manual/
 /docs/本次测试报告.md

@@ -31,24 +31,28 @@ async def get_guide():
 
 
 class ManualTests(unittest.TestCase):
-    def check_manual(self, use_pdf):
+    def check_manual(self, *, has_readme=True, has_pdf=False):
         with tempfile.TemporaryDirectory() as tmp, patch.object(app, "resource_dir", return_value=tmp):
             root = Path(tmp)
             readme = "# 测试使用说明\n".encode("utf-8")
             pdf = b"%PDF-1.4\nsynthetic guide\n%%EOF"
-            (root / "README.md").write_bytes(readme)
-            if use_pdf:
+            if has_readme:
+                (root / "README.md").write_bytes(readme)
+            if has_pdf:
                 folder = root / "static" / "docs"
                 folder.mkdir(parents=True)
                 (folder / "manual.pdf").write_bytes(pdf)
             status, headers, body = asyncio.run(get_guide())
         self.assertEqual(status, 200)
         self.assertEqual(headers[b"content-disposition"], b"inline")
-        self.assertEqual(headers[b"content-type"], b"application/pdf" if use_pdf else b"text/plain; charset=utf-8")
-        self.assertEqual(body, pdf if use_pdf else readme)
+        self.assertEqual(headers[b"content-type"], b"text/plain; charset=utf-8" if has_readme else b"application/pdf")
+        self.assertEqual(body, readme if has_readme else pdf)
 
     def test_readme_when_pdf_missing(self):
-        self.check_manual(False)
+        self.check_manual()
 
-    def test_pdf_preferred_when_present(self):
-        self.check_manual(True)
+    def test_current_guide_is_not_shadowed_by_a_leftover_manual(self):
+        self.check_manual(has_pdf=True)
+
+    def test_pdf_fallback_for_distribution_without_readme(self):
+        self.check_manual(has_readme=False, has_pdf=True)
