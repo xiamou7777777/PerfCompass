@@ -14,6 +14,8 @@
 
 遇到问题可以直接看[故障排查](#faq)；准备给同事开放服务，先看[数据与访问安全](#storage)。
 
+本页也是工作台「使用说明」打开的用户手册。其他随版本维护的文档：[架构与接口速查](docs/ARCHITECTURE.md)、[工作簿开发与导出边界](univer/README.md)、[PerfDog MCP 能力清单](docs/MCP能力清单.md)。
+
 <a id="start-exe"></a>
 ## 🖥️ 打开工作台：Windows 可执行文件
 

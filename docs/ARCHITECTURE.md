@@ -30,3 +30,10 @@
 - 在仓库根运行 `node --test tests/workspace-output.test.cjs tests/device_baselines.test.mjs tests/workbook-bridge.test.mjs`，检查主界面的分页和输出范围、工作簿桥接、精确基线及报告集恢复。可再用 `python tests/serve_workspace_fixture.py --port 8875` 在回环地址手动验证；数据与预期结果见[使用指南](../README.md#demo)。不要为回归拷贝浏览器用户资料。
 - 验收大表时，在上述夹具命令末尾加 `--large`，打开它打印的 `/fixture/large` 地址。导入 20 份各带 50 个场景的合成报告后，核对原表首屏只有 50 个数据行、下一页从第 51 行开始，以及首次切入工作簿前没有加载工作簿资源。
 - 改工作簿源码后，在 `univer/` 运行 `npm.cmd test` 和 `npm.cmd run build` 后再打包（新环境先按[工作簿说明](../univer/README.md)安装锁定依赖）。原始表格与编辑后的工作簿应分别导出并读回核对；仅看到下载按钮可用不代表文件内容正确。
+
+## 清理本地工作区时保留什么
+
+- `build/` 是 PyInstaller 的中间目录，不是用户启动的 EXE。在没有构建任务时可以清理；项目源码旁的 `__pycache__/` 也可以重新生成。
+- `.npm-cache/` 和 `univer/.npm-cache/` 是下载缓存，不是已安装的依赖。清理它们不影响现有离线工作台；以后重新安装依赖可能需要联网。
+- `static/vendor/`、`static/univer/` 和许可声明是发行内容；`univer/src/` 和锁文件用于重建工作簿。不要因为它们看起来像第三方或编译文件就删除。
+- `dist/` 可能同时有 EXE 和运行时 `data/`。下载的 Excel、工作簿备份和历史验收资料也不一定能重新生成；不要按 `.gitignore` 批量清空这些内容。
