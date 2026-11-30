@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Run the real app on loopback with a synthetic upstream and temporary data."""
 import argparse
+import json
 import os
 import sys
 import tempfile
@@ -9,6 +10,65 @@ from unittest.mock import patch
 
 
 LARGE_CASE_IDS = range(3001, 3021)
+
+# 这里只列可公开的合成场景；从 URL 传入的任意内容不能成为静态文件名或选择器。
+MANUAL_SCENES = frozenset('''overview import task reports template metrics rules tiers templates results filters
+    columns selection export workbook partial baseline ios connections format mcp pagination topbar device-fields
+    device-params format-table features search task-filters platforms snapshot-expiry workbook-tools column-guide'''.split())
+
+
+def manual_payload(scene):
+    """构造真实报表、指标目录和结果表所需的纯演示数据，不从服务端存储或账号读取。"""
+    from core import catalog, storage
+    from core.fetch import ReportData
+    from core.table import build_table
+
+    if scene not in MANUAL_SCENES:
+        raise ValueError('未知演示场景')
+    def sample(n, os_name, title, model, label, fps, version):
+        r = ReportData('00000000-0000-4000-8000-%012d' % n)
+        r.platform = os_name
+        r.meta = {'case_name': title, 'device': model, 'device_id': 'DEMO-%04d' % n, 'app_name': '演示应用',
+                  'app_version': version, 'duration_sec': 90}
+        r.all_stats = {'fps_avg': fps, 'fps_1_percent_low': fps-5, 'cpu_avg': 28,
+                       'mem_use_avg': 620+n%50, 'mem_use_max': 730+n%50, 'ftime_stability_avg': 5}
+        r.labels = [{'id':'scene', 'name':label, 'start':5, 'end':42, 'duration':37, 'stats':r.all_stats.copy()}]
+        return r
+
+    rows = [sample(101, 'Android', '启动回归 · Boot', 'Pixel 8', '冷启动', 60, '1.8.2'),
+            sample(102, 'Android', '商店长跑 · Shop', 'Galaxy S24', '商店漫游', 46, '1.8.2'),
+            sample(201, 'iOS', '启动回归 · Boot', 'iPhone 15', '冷启动', 59, '1.8.2')]
+    if scene == 'baseline':
+        rows.append(sample(103,'Android','商店长跑 · 复测','Galaxy S24','商店漫游',49,'1.8.3'))
+    if scene == 'pagination':
+        large = large_records(ReportData)
+        rows = [large[str(n)] for n in [3001,3002]]
+    platform = 'iOS' if scene == 'ios' else 'Android'
+    chosen = [r for r in rows if r.platform == platform]
+    selected = [{'report_id': r.report_id, 'all': False, 'labels':[label['id'] for label in r.labels]} for r in chosen]
+    # 原始采集字段 fps_1_percent_low、mem_use_avg 经 catalog 映射成如下公开列 ID，
+    # 与用户在参数面板勾出的列一致，不能把两类命名混用而让清洗器删掉列。
+    columns = ['info:case_name','info:label','info:device','info:app_version','fps_avg','fps_1low','mem_avg','v:verdict']
+    aliases = {}
+    if scene in ('device-fields', 'device-params'):
+        columns = ['info:case_name','info:label','info:device_model','info:device','info:serial','fps_avg']
+        aliases = {'Pixel 8':'演示设备 A', 'Galaxy S24':'演示设备 B', 'iPhone 15':'演示设备 C'}
+    tpl = storage.sanitize_template({
+        'columns': columns,
+        'formats': {'fps_avg':{'decimals':1},'mem_avg':{'decimals':2}} if scene in ('format','format-table') else {},
+        'rules':[{'metric':'fps_avg','scope':'all','op':'ge','v1':55,'enabled':True}],
+        'tiers':[{'name':'旗舰机','devices':['Galaxy S24']},{'name':'参考机','devices':['Pixel 8','iPhone 15']}],
+    }, platform)
+    return {'scene':scene, 'platform':platform, 'reports':[r.summary() for r in rows], 'selection':selected,
+            'catalog':catalog.build_catalog(chosen, platform), 'template':tpl, 'aliases':aliases,
+            'table':build_table(chosen,selected,tpl,aliases)}
+
+
+def manual_page(index_html, scene):
+    """夹具只负责装载固定样例；模板、样式、表格及对话框全部由实际发行版代码渲染。"""
+    payload = json.dumps(manual_payload(scene), ensure_ascii=False).replace('<', r'\u003c')
+    bootstrap = '<script type="application/json" id="manual-data">'+payload+'</script><script src="/fixture/manual-scene.js"></script>'
+    return index_html.replace('</head>',bootstrap+'</head>',1)
 
 
 def large_records(report_type):
@@ -52,6 +112,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8875)
     parser.add_argument("--large", action="store_true", help="增加 20 份各 50 个场景的合成报告和只读诊断页")
+    parser.add_argument("--manual", action="store_true", help="仅在本回环进程启用无凭据的手册配图场景")
     args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     with tempfile.TemporaryDirectory(prefix="perfdog-ui-fixture-") as data:
@@ -88,6 +149,22 @@ def main():
                 return HTMLResponse(html.replace("<body>", "<body>" + FIXTURE_DIAGNOSTICS, 1),
                                     headers={"Cache-Control": "no-store"})
 
+        if args.manual:
+            from fastapi import HTTPException
+            from fastapi.responses import FileResponse, HTMLResponse
+
+            @web.app.get('/fixture/manual-scene.js', include_in_schema=False)
+            def manual_script():
+                return FileResponse(Path(__file__).with_name('manual_scene_fixture.js'), media_type='text/javascript',
+                                    headers={'Cache-Control':'no-store'})
+
+            @web.app.get('/fixture/manual/{scene}', include_in_schema=False)
+            def manual_scene(scene: str):
+                if scene not in MANUAL_SCENES:
+                    raise HTTPException(status_code=404, detail='未知手册场景')
+                index = (Path(web.STATIC)/'index.html').read_text(encoding='utf-8')
+                return HTMLResponse(manual_page(index, scene), headers={'Cache-Control':'no-store'})
+
         def validate(token):
             if token != demo_token:
                 raise McpAuthError("此离线服务只接受演示 token")
@@ -118,6 +195,8 @@ def main():
         with patch.object(web, "cached_call", test_call), patch.object(web.STORE, "load_many", test_reports), \
                 patch.object(web, "make_client", forbid_network), patch.object(fetch, "make_client", forbid_network):
             print("Offline fixture only: mcp_offline_demo; cases 101, 102 (Android), 201 (iOS)", flush=True)
+            if args.manual:
+                print('Manual fixture: http://127.0.0.1:%d/fixture/manual/overview' % args.port, flush=True)
             if args.large:
                 print("Large fixture: 20 Android reports x 50 scenes, http://127.0.0.1:%d/fixture/large" % args.port,
                       flush=True)

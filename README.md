@@ -14,7 +14,16 @@
 
 遇到问题可以直接看[故障排查](#faq)；准备给同事开放服务，先看[数据与访问安全](#storage)。
 
-本页也是工作台「使用说明」打开的用户手册。其他随版本维护的文档：[架构与接口速查](docs/ARCHITECTURE.md)、[工作簿开发与导出边界](univer/README.md)、[PerfDog MCP 能力清单](docs/MCP能力清单.md)。
+想跟着界面操作，可以打开[图文手册 PDF](static/docs/manual.pdf)，也可以在工作台右上角点「使用说明」。想放大查看某个按钮，见[按操作查找界面截图](docs/guide/README.md)。本页保留可搜索、可复制命令的文字版。其他随版本维护的文档：[架构与接口速查](docs/ARCHITECTURE.md)、[工作簿开发与导出边界](univer/README.md)、[PerfDog MCP 能力清单](docs/MCP能力清单.md)。
+
+<details>
+<summary>查看新版界面截图：原表预览、报告导出、可编辑工作簿</summary>
+
+![原表预览：查看筛选结果、原始数据行和导出入口](docs/guide/images/results.png)
+
+[查看报告导出选项](docs/guide/images/export.png) · [查看 Univer 工作簿](docs/guide/images/workbook.png)。图中的报告和设备来自离线示例，不是真实用户的记录。
+
+</details>
 
 <a id="start-exe"></a>
 ## 🖥️ 打开工作台：Windows 可执行文件
@@ -174,7 +183,7 @@ try {
 | 列是空的，或采集方式与预期不同 | 检查同平台参考报告是否采集了该指标；空值不等于零。移动端「有线/无线（推断）」是工具推断，不是原报告的权威字段，已知采集方式时可人工标记。 |
 | 公式在网页可见，导出的 Excel 却没有 | 在工作簿视图选「导出工作簿（含分析页）」，不要用「报告导出选项」。遇到不支持的转换时先「备份 JSON」；只需要原始数据时可切「原表预览」。 |
 | 模板或分析页换台电脑就没了 | 模板用「导出模板」或迁移服务端数据；分析页用「备份 JSON」。两种 JSON 用途不同，不能混用。 |
-| 「使用说明」显示文字而不是 PDF | 正常。本机服务的 `/guide` 优先显示随当前版本分发的本指南（UTF-8 纯文本，不是渲染后的网页）。只有分发包缺少 README 时，才回退到随包提供的 PDF。 |
+| 「使用说明」显示文字而不是 PDF | `/guide` 默认打开随版本发布的图文 PDF；如果缺少文件、摘要，或两者不是同一版，会退回 UTF-8 文字指南。要恢复插图，请重新取得完整分发包，不要用旧 PDF 覆盖。 |
 
 <a id="开发测试与-windows-打包"></a>
 ## 🛠️ 开发、测试与 Windows 打包
@@ -212,7 +221,9 @@ npm.cmd run build
 cd ..
 ```
 
-**构建 EXE：** 在只含已审阅内容的源码副本里运行下列命令。已有匹配的 `static/univer/index.html` 和 `THIRD_PARTY_NOTICES.txt` 且未改工作簿源码时，可跳过 npm 构建。当前版「使用说明」维护在根 `README.md`，无需附带旧手册。`perfdog.spec` 会收录整个 `static/`，**不会因为 `.gitignore` 写了某个文件就跳过打包它**。若确需分发备用 `static/docs/manual.pdf`，先审阅、脱敏并明确放行；不要夹带真实截图或历史测试资料。
+**构建 EXE：** 在只含已审阅内容的源码副本里运行下列命令。已有匹配的 `static/univer/index.html` 和 `THIRD_PARTY_NOTICES.txt` 且未改工作簿源码时，可跳过 npm 构建。`perfdog.spec` 会收录网页运行资源与根 `README.md`；`static/docs/` 中只收录通过发行摘要核对的 `manual.pdf` 和 `manual.pdf.sha256`，不会把整个手册目录打进去。没有这对文件也能制作文字版；已有摘要却对不上时必须先排查。
+
+请只交付本次生成的 EXE，不要发送整个旧 `dist/`。在历史工作区双击 `打包.bat`，它还可能把本地 `docs/使用说明.txt` 复制到 EXE 旁边；该 TXT 不是新版手册。源码启动时，`static/` 是可以被浏览器访问的目录，也不要在其中存放私人材料。
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install pyinstaller

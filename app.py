@@ -40,6 +40,7 @@ import threading
 import time
 import webbrowser
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, quote
@@ -81,6 +82,7 @@ from core.compare import annotate_cells_by_baseline, baselines_for, compare_rows
 from core.excel import export_xlsx  # noqa: E402
 from core.univer_excel import export_univer_xlsx  # noqa: E402
 from core.fetch import ReportStore, check, make_client, user_id  # noqa: E402
+from core.guide import published_pdf  # noqa: E402
 from core.parse import PLATFORM_CODES  # noqa: E402
 from core.table import build_table, output_view  # noqa: E402
 from perfdog_mcp import McpAuthError, McpError, McpToolError  # noqa: E402
@@ -306,14 +308,15 @@ def index():
 
 @app.get("/guide")
 def guide():
-    """显示与本版本一起维护的使用说明，避免升级后仍打开旧 PDF；旧分发保留 PDF 回退。"""
-    base = resource_dir()
-    for name, mime in (("README.md", "text/plain"), ("static/docs/manual.pdf", "application/pdf")):
-        path = os.path.join(base, name)
-        if os.path.isfile(path):
-            return FileResponse(path, media_type=mime, headers={"Content-Disposition": "inline",
-                                "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
-    raise HTTPException(status_code=404, detail="分发包缺少使用说明")
+    """优先打开当前发布的图文 PDF；旧 PDF 或不完整的分发退回文字版 README。"""
+    root = Path(resource_dir())
+    pdf = published_pdf(root)
+    path = pdf or (root / 'README.md')
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="分发包缺少使用说明")
+    return FileResponse(path, media_type="application/pdf" if pdf else "text/plain",
+                        headers={"Content-Disposition": "inline", "Cache-Control": "no-cache",
+                                 "X-Content-Type-Options": "nosniff"})
 
 
 # ---------------------------------------------------------------------------

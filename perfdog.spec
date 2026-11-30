@@ -5,7 +5,7 @@
     python -m PyInstaller --noconfirm --clean perfdog.spec
 
 要点说明：
-  1. datas：收录 static/ 和作为当前版本使用说明的根 README.md。运行时从 sys._MEIPASS 读取。
+  1. datas：收录网页运行资源、已核对摘要的图文 PDF 和后备 README。运行时从 sys._MEIPASS 读取。
   2. hiddenimports：uvicorn 的动态导入（loops/protocols/lifespan）PyInstaller
      静态分析看不到，必须显式收集，否则 exe 启动会 ModuleNotFoundError。
   3. excludes：排除完全用不到的大库，减小体积。
@@ -13,6 +13,11 @@
 """
 import sys
 from pathlib import Path
+
+# spec 执行时项目根不一定在 sys.path；从 spec 自身位置加载同一套文档发行规则。
+root = Path(SPECPATH).resolve()
+sys.path.insert(0, str(root))
+from core.guide import packaged_data
 
 for required in ('static/univer/index.html', 'static/univer/THIRD_PARTY_NOTICES.txt'):
     if not Path(required).is_file():
@@ -35,7 +40,7 @@ a = Analysis(
     ["app.py"],
     pathex=["."],
     binaries=[],
-    datas=[("static", "static"), ("README.md", ".")],
+    datas=packaged_data(root),
     hiddenimports=hidden,
     hookspath=[],
     hooksconfig={},

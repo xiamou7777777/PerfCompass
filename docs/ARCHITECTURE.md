@@ -18,7 +18,8 @@
 
 - 原表导出请求的 `row_keys` 和 `column_ids` 指定要交付的精确行及列序。`baseline` 是可选主基线，`device_baselines` 是有序的设备基线行引用。同型号取第一条，不推断场景；只设设备基线时，不比较未匹配行。旧报告集的 `报告|场景` 主基线仅在唯一匹配时升级，设备基线另存为 `device_baseline_keys`。原表框选导出不发送基线引用。
 - `POST /api/task-export`（多账号 `/api/multi/task-export`）会核对所选范围。仍有失败时，先返回 `409 task_export_incomplete`：含 `requested`、`succeeded`、`failed`、`failures` 和本次 `confirmation`，不是 XLSX。可重新请求以重试；成功项在对应账号缓存有效时复用。仅在明确接受缺失名单、至少成功一份，并同时回传 `allow_partial: true` 和有效确认值后，才发部分文件；范围或失败项改变则重新确认。全部成功正常出表，不需确认。
-- `GET /guide` 返回随当前版本维护的根 `README.md`（浏览器内联显示，UTF-8 `text/plain`，不是 Markdown 渲染页）。README 缺失时才使用可选的 `static/docs/manual.pdf`；两个文件都缺失时为 404。
+- `GET /guide` 优先以内联 `application/pdf` 返回[图文手册](../static/docs/manual.pdf)。`core/guide.py` 将 PDF 与同目录 `manual.pdf.sha256` 比对，避免误用旧版或私有同名文件；该摘要用于版本核对，不是数字签名。未匹配时回退到根 `README.md`（UTF-8 `text/plain`）；若文字版也缺失则返回 404。
+- [配图](guide/images/results.png)只采用离线演示数据。换图后要同步重建 PDF，逐页审阅，再从最终成品生成发行摘要，三者一起提交。PyInstaller 复用同一套校验，`static/docs/` 不整目录收录；缺摘要的旧 PDF 不入包，已有摘要但 PDF 缺失或不匹配时停止构建。
 
 `GET /api/mcp/capabilities` 和 `POST /api/mcp/run` 属于显式选择的工具工作台，并不是生成原报告所必需的调用。官方写操作与本地模板、快照不同，详见 [MCP 能力清单](MCP能力清单.md)。不要用真实 Token 录制请求样本。
 
