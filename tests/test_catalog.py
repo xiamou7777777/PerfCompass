@@ -252,8 +252,9 @@ class StrictPlatformCatalogTest(unittest.TestCase):
         self.assertIsNone(C.canonical_column_id("d:memory_real_avg", "Android"))
         self.assertIsNone(C.canonical_column_id("d:cpu_normalized_app_avg", "iOS"))
         self.assertIsNone(C.canonical_column_id("d:cpu_normalized_core0_avg", "Android"))
-        self.assertIsNone(C.canonical_column_id("d:unknown_avg", "Android"))
-        self.assertIsNone(C.canonical_column_id("d:big_jank_avg", "Android"))
+        # 自适应：未登记的数值字段不再丢弃，迁到通用自适应列 ad:（逐核/逐线程噪声除外）
+        self.assertEqual(C.canonical_column_id("d:unknown_avg", "Android"), "ad:unknown_avg")
+        self.assertEqual(C.canonical_column_id("d:big_jank_avg", "Android"), "ad:big_jank_avg")
         # 旧合并列按平台拆回真实 GPU 指标（它本身不进新目录）
         self.assertEqual(C.canonical_column_id("gpu_merged", "Android"), "gpu_usage")
         self.assertEqual(C.canonical_column_id("gpu_merged", "HarmonyOS"), "gpu_usage")
@@ -271,7 +272,7 @@ class StrictPlatformCatalogTest(unittest.TestCase):
 
     def test_metric_def_legacy(self):
         self.assertEqual(C.metric_def("d:memory_real_avg")["id"], "real_avg")
-        self.assertIsNone(C.metric_def("d:unknown_avg"))
+        self.assertEqual(C.metric_def("d:unknown_avg")["id"], "ad:unknown_avg")
         self.assertEqual(C.metric_def("gc:GPU A_GpuCounterData_B_avg")["id"],
                          "gc:GPU A_GpuCounterData_B_avg")
         # gpu_merged 仍可识别（老模板不 KeyError），但不会进新目录

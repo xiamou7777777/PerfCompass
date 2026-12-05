@@ -430,12 +430,28 @@ _RE_WIN_GPU_MEM = re.compile(
     r"^gpu_mem_(app_dedicated|app_shared|dedicated|shared)_(avg|max)_(\d+)$")
 _RE_WIN_DISK = re.compile(r"^disk_(read_speed|write_speed|queue_length)_(avg|max)_(\d+)$")
 _RE_WIN_GUSAGE = re.compile(r"^((?:App|Total)GUsage[^(]*)\((\d+)\)_(avg|max)_(\d+)$")
+# 其它 GPU 架构/家族：NVIDIA(nv_)、AMD(amd_)、通用 3D 占用、无后缀通用 GPU。
+# 名称与单位照 PerfDog Web Windows 端；这些字段原始值已是目标单位，不另行换算。
+_RE_WIN_GPU_3D = re.compile(r"^gpu_(app|total)_usage_3d_(avg|max)_(\d+)$")
+_RE_WIN_GPU_GENERIC = re.compile(r"^gpu_(used_mem|usage|temp)_(avg|max)(?:_(\d+))?$")
+_RE_WIN_NV = re.compile(r"^nv_(used_memory|usage|temp|freq|used_memory_freq)_(avg|max)_(\d+)$")
+_RE_WIN_AMD = re.compile(r"^amd_(used_memory|usage|temp|freq|used_memory_freq)_(avg|max)_(\d+)$")
 
 _WIN_GPU_MEM_NAME = {"app_dedicated": "AppDedicated", "app_shared": "AppShared",
                      "dedicated": "Dedicated", "shared": "Shared"}
 _WIN_DISK_NAME = {"read_speed": ("DiskRead", "KB/s"),
                   "write_speed": ("DiskWrite", "KB/s"),
                   "queue_length": ("DiskQueueLength", "")}
+_WIN_GPU_3D_NAME = {"app": "AppGUsage3D", "total": "TotalGUsage3D"}
+_WIN_GPU_GENERIC_NAME = {"used_mem": ("GMemory", "MB"), "usage": ("GUsage", "%"),
+                         "temp": ("GTemp", "℃")}
+# nv_/amd_ 各指标 -> (显示名, 单位)；NVIDIA 频率 GHz、AMD 频率 MHz（照 Web 端）
+_WIN_NV_NAME = {"used_memory": ("NvUsedMemory", "MB"), "usage": ("NvUsage", "%"),
+                "temp": ("NvTemp", "℃"), "freq": ("NvGpuClock", "GHz"),
+                "used_memory_freq": ("NvUsedMemoryClock", "MHz")}
+_WIN_AMD_NAME = {"used_memory": ("AMDUsedMemory", "MB"), "usage": ("AMDUsage", "%"),
+                 "temp": ("AMDTemp", "℃"), "freq": ("AMDGpuClock", "MHz"),
+                 "used_memory_freq": ("AMDUsedMemoryClock", "MHz")}
 
 
 def windows_device_def(key: str) -> Optional[Dict[str, Any]]:
@@ -472,12 +488,144 @@ def windows_device_def(key: str) -> Optional[Dict[str, Any]]:
         if gpu != "0":
             name += " [GPU%s]" % gpu
         return _wd("%s(%s) [%%]" % (_AGG_LABEL[agg], name), "%", "GPU", good="low")
+    m = _RE_WIN_GPU_3D.match(key)
+    if m:
+        kind, agg, n = m.groups()
+        return _wd("%s(%s%s) [%%]" % (_AGG_LABEL[agg], _WIN_GPU_3D_NAME[kind], n),
+                   "%", "GPU", good="low")
+    m = _RE_WIN_NV.match(key)
+    if m:
+        metric, agg, n = m.groups()
+        pretty, unit = _WIN_NV_NAME[metric]
+        return _wd("%s(%s%s) [%s]" % (_AGG_LABEL[agg], pretty, n, unit),
+                   unit, "GPU", fmt=1, good="low")
+    m = _RE_WIN_AMD.match(key)
+    if m:
+        metric, agg, n = m.groups()
+        pretty, unit = _WIN_AMD_NAME[metric]
+        return _wd("%s(%s%s) [%s]" % (_AGG_LABEL[agg], pretty, n, unit),
+                   unit, "GPU", fmt=1, good="low")
+    m = _RE_WIN_GPU_GENERIC.match(key)
+    if m:
+        metric, agg, n = m.groups()
+        pretty, unit = _WIN_GPU_GENERIC_NAME[metric]
+        return _wd("%s(%s%s) [%s]" % (_AGG_LABEL[agg], pretty, n or "", unit),
+                   unit, "GPU", fmt=1, good="low")
     return None
 
 
 def is_windows_device_key(key: str) -> bool:
     """判断一个统计字段是不是 Windows 每卡 GPU / 每磁盘指标。"""
     return windows_device_def(key) is not None
+
+
+# ---------------------------------------------------------------------------
+# 通用自适应动态列（ad:<原始字段名>）
+#   设备/GPU 架构千差万别，不可能把每个字段都预先登记。凡是统计里出现的、
+#   未被标准目录/wd:/gc: 认领的「真实有限数字」字段，只要不是内部噪声，
+#   就自动按字段名生成可读列（聚合前缀 + 驼峰名 + 设备编号），并保守推断单位。
+#   这样以后遇到没见过的 GPU 架构或新指标也能直接出列，不必再拿样本来手工适配。
+# ---------------------------------------------------------------------------
+AD_PREFIX = "ad:"
+_AD_AGG = {"avg": "Avg", "max": "Peak", "min": "Min", "sum": "Sum",
+           "median": "Median", "std": "Std", "var": "Var"}
+_AD_AGG_RE = re.compile(r"^(.*?)_(avg|max|min|sum|median|std|var)(?:_(\d+))?$")
+# 内部/字符串/逐线程逐核洪水/极差（max-min，非独立指标）：不出自适应列
+_AD_NOISE_EXACT = {"id", "processstats", "ps_statistic", "xbox_statistic",
+                   "playstation_statistic", "switch_statistic"}
+_AD_NOISE_PREFIX = ("thread_cpu_", "string_")
+# 逐核字段（cpu_core0_usage / cpu_freq_core0 / cpu_normalized_core0 …）是图表序列，
+# 数量随核数洪水般增长，不进自适应列
+_AD_NOISE_RE = re.compile(r"core\d+")
+_AD_ACRONYM = {"gpu": "GPU", "cpu": "CPU", "io": "IO", "nv": "Nv", "amd": "AMD",
+               "fps": "FPS", "mem": "Mem", "3d": "3D", "gl": "GL", "egl": "EGL",
+               "os": "OS", "pc": "PC", "api": "API", "sdk": "SDK"}
+
+
+def _ad_is_noise(key: str) -> bool:
+    k = key.lower()
+    if k in _AD_NOISE_EXACT or k.endswith("_statistic"):
+        return True
+    if "_delta_" in k or k.endswith("_delta"):
+        return True
+    if k.startswith(_AD_NOISE_PREFIX) or _AD_NOISE_RE.search(k):
+        return True
+    return False
+
+
+def _ad_pretty(base: str) -> str:
+    out = []
+    for p in base.split("_"):
+        if p:
+            out.append(_AD_ACRONYM.get(p.lower(), p[:1].upper() + p[1:]))
+    return "".join(out) or base
+
+
+def _ad_unit(base: str) -> Tuple[str, float]:
+    """保守推断单位：只对有明确语义的 token 换算，其余保留原值不标单位。"""
+    toks = base.lower().split("_")
+    if "bytes" in toks:
+        return "MB", _BYTES_TO_MB
+    if "temp" in toks or "temperature" in toks:
+        return "℃", 1
+    if "usage" in toks or "util" in toks or "utility" in toks:
+        return "%", 1
+    return "", 1
+
+
+def _ad_group(base: str) -> str:
+    b = base.lower()
+    if b.startswith(("gpu", "nv_", "amd_")) or "_gpu" in b:
+        return "GPU"
+    if b.startswith("disk"):
+        return "Disk"
+    if b.startswith("cpu"):
+        return "CPU"
+    if b.startswith(("mem", "memory", "working", "private", "virtual", "heap",
+                     "sys_avai", "avl_mem", "used_mem")):
+        return "Memory"
+    if b.startswith("io_"):
+        return "IO"
+    if b.startswith(("net", "network")):
+        return "Network"
+    if b.startswith(("thread", "handle")):
+        return "Process"
+    if b.startswith(("draw", "primitive")):
+        return "Render"
+    return "其他指标"
+
+
+def adaptive_def(key: str) -> Optional[Dict[str, Any]]:
+    """任意未登记数值字段 -> 自适应列定义；噪声字段返回 None。
+
+    只做「字段名形状」判断，是否已被标准目录认领取决于 build_catalog 的上下文。
+    """
+    if not key or _ad_is_noise(key):
+        return None
+    m = _AD_AGG_RE.match(key)
+    if m:
+        base, agg, idx = m.groups()
+        agg_label = _AD_AGG[agg]
+    else:
+        base, agg_label, idx = key, "", None
+    if not base:
+        return None
+    name = _ad_pretty(base) + (idx or "")
+    unit, scale = _ad_unit(base)
+    label = ("%s(%s)" % (agg_label, name)) if agg_label else name
+    if unit:
+        label += " [%s]" % unit
+    d = {"id": AD_PREFIX + key, "label": label, "src": key, "unit": unit,
+         "fmt": 2, "good": "", "desc": key, "platforms": None,
+         "group": _ad_group(base)}
+    if scale != 1:
+        d["scale"] = scale
+    return d
+
+
+def is_adaptive_key(key: str) -> bool:
+    """判断一个统计字段能否生成通用自适应列（仅看形状，不含噪声）。"""
+    return adaptive_def(key) is not None
 
 
 def source_keys(mdef: Dict[str, Any]) -> List[str]:
@@ -573,6 +721,9 @@ def _canonical_any(mid: str) -> Optional[str]:
     if mid.startswith(WIN_DYN_PREFIX):
         key = mid[len(WIN_DYN_PREFIX):]
         return mid if is_windows_device_key(key) else None
+    if mid.startswith(AD_PREFIX):
+        key = mid[len(AD_PREFIX):]
+        return mid if is_adaptive_key(key) else None
     if mid.startswith(DYNAMIC_PREFIX):
         src = mid[len(DYNAMIC_PREFIX):]
         if not src:
@@ -587,6 +738,8 @@ def _canonical_any(mid: str) -> Optional[str]:
             return _SRC_EXACT[target]
         if src in _SRC_EXACT:
             return _SRC_EXACT[src]
+        if is_adaptive_key(src):
+            return AD_PREFIX + src
         return None
     return None
 
@@ -612,6 +765,8 @@ def supports_platform(mid: str, platform: str) -> bool:
         return bool(mid[len(GC_PREFIX):])
     if isinstance(mid, str) and mid.startswith(WIN_DYN_PREFIX):
         return p == "Windows" and is_windows_device_key(mid[len(WIN_DYN_PREFIX):])
+    if isinstance(mid, str) and mid.startswith(AD_PREFIX):
+        return is_adaptive_key(mid[len(AD_PREFIX):])
     if isinstance(mid, str) and mid.startswith(DYNAMIC_PREFIX):
         c = _canonical_any(mid)
         return bool(c) and c != mid and supports_platform(c, p)
@@ -645,6 +800,8 @@ def canonical_column_id(mid: str, platform: str) -> Optional[str]:
         return c
     if c.startswith(WIN_DYN_PREFIX):
         return c if p == "Windows" else None
+    if c.startswith(AD_PREFIX):
+        return c
     if p == "Windows" and c in WINDOWS_LEGACY_ID:
         c = WINDOWS_LEGACY_ID[c]
     if c in LEGACY_METRICS:
@@ -675,6 +832,8 @@ def metric_def(mid: str) -> Optional[Dict[str, Any]]:
                 "group": "GPU Counter"}
     if mid.startswith(WIN_DYN_PREFIX):
         return windows_device_def(mid[len(WIN_DYN_PREFIX):])
+    if mid.startswith(AD_PREFIX):
+        return adaptive_def(mid[len(AD_PREFIX):])
     if mid.startswith(DYNAMIC_PREFIX):
         c = _canonical_any(mid)
         if not c or c == mid:
@@ -692,6 +851,9 @@ def group_of(mid: str) -> str:
     if isinstance(mid, str) and mid.startswith(WIN_DYN_PREFIX):
         wd = windows_device_def(mid[len(WIN_DYN_PREFIX):])
         return wd["group"] if wd else "Other"
+    if isinstance(mid, str) and mid.startswith(AD_PREFIX):
+        ad = adaptive_def(mid[len(AD_PREFIX):])
+        return ad["group"] if ad else "Other"
     if isinstance(mid, str) and (mid.startswith(DYNAMIC_PREFIX) or mid.startswith(GC_PREFIX)):
         c = _canonical_any(mid)
         if c and c != mid:
@@ -801,9 +963,13 @@ def build_catalog(reports: Iterable[Any] = (), platform: str = "") -> Dict[str, 
         if out_items:
             groups.append({"name": gname, "items": out_items})
 
-    # 动态部分：真实 GPU Counter 原始统计字段 + Windows 每卡 GPU / 每磁盘字段
+    # 动态部分：GPU Counter(gc:) + Windows 每卡 GPU/每磁盘(wd:) + 通用自适应(ad:)。
+    # 已被本平台标准目录认领的字段不再重复出动态列。
+    claimed = {k for mid, m in METRICS.items() if supports_platform(mid, plat)
+               for k in source_keys(m)}
     counter_avail: Dict[str, set] = {}
     win_avail: Dict[str, set] = {}
+    ad_avail: Dict[str, set] = {}
     for st in stats_list:
         for key, val in st.items():
             if _strict_number(val) is None:
@@ -812,23 +978,47 @@ def build_catalog(reports: Iterable[Any] = (), platform: str = "") -> Dict[str, 
                 counter_avail.setdefault(key, set()).add(plat)
             elif plat == "Windows" and is_windows_device_key(key):
                 win_avail.setdefault(key, set()).add(plat)
-    # Windows 每卡 GPU / 每磁盘：按 GPU / Disk 分组追加（名称/单位见 windows_device_def）
+            elif (key not in claimed and key not in _SRC_EXACT
+                  and key not in LEGACY_SRC_ALIAS and _legacy_target(key) is None
+                  and not is_windows_device_key(key) and is_adaptive_key(key)):
+                ad_avail.setdefault(key, set()).add(plat)
+
+    def _merge_group(name, items, collapsed=False):
+        """动态列并入同名已有分组，避免重复组；没有则新建。"""
+        for g in groups:
+            if g["name"] == name:
+                g["items"].extend(items)
+                if collapsed:
+                    g["collapsed"] = True
+                return
+        g = {"name": name, "items": items}
+        if collapsed:
+            g["collapsed"] = True
+        groups.append(g)
+
+    def _dyn_item(d, avail):
+        return {"id": d["id"], "label": d["label"], "unit": d["unit"],
+                "good": d["good"], "desc": d["desc"], "platforms": d["platforms"],
+                "available": sorted(avail), "keys": [d["src"]]}
+
+    # Windows 每卡 GPU / 每磁盘（名称/单位见 windows_device_def）
     for gname in ("GPU", "Disk"):
-        items = []
-        for key in sorted(win_avail):
-            wd = windows_device_def(key)
-            if wd["group"] != gname:
-                continue
-            items.append({"id": wd["id"], "label": wd["label"], "unit": wd["unit"],
-                          "good": wd["good"], "desc": key, "platforms": _WIN,
-                          "available": sorted(win_avail[key]), "keys": [key]})
+        items = [_dyn_item(windows_device_def(k), win_avail[k])
+                 for k in sorted(win_avail) if windows_device_def(k)["group"] == gname]
         if items:
-            groups.append({"name": gname, "collapsed": True, "items": items})
+            _merge_group(gname, items, collapsed=True)
+    # 通用自适应：按推断分组并入（其它指标排最后），未知字段也能直接出列
+    ad_groups: Dict[str, List] = {}
+    for k in sorted(ad_avail):
+        ad = adaptive_def(k)
+        ad_groups.setdefault(ad["group"], []).append(_dyn_item(ad, ad_avail[k]))
+    for gname in sorted(ad_groups, key=lambda n: (n == "其他指标", n)):
+        _merge_group(gname, ad_groups[gname], collapsed=True)
     if counter_avail:
-        groups.append({"name": "GPU Counter", "collapsed": True, "items": [
+        _merge_group("GPU Counter", [
             {"id": GC_PREFIX + key, "label": gpu_counter_label(key), "unit": "", "good": "",
              "desc": key, "platforms": None, "available": sorted(avail), "keys": [key]}
-            for key, avail in sorted(counter_avail.items())]})
+            for key, avail in sorted(counter_avail.items())], collapsed=True)
 
     groups.append({"name": "判定", "items": [
         {"id": i["id"], "label": i["label"], "available": [plat], "desc": ""}
