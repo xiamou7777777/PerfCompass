@@ -105,6 +105,21 @@ def cached_call(token: str, tool: str, args=None, ttl: float = 20, force: bool =
     return _REQUEST_CACHE.get_or_load(key, ttl, load, force=force)
 
 
+def list_tasks(token: str, ttl: float = 30, force: bool = False):
+    """任务列表探针：区分「账号没有任务」和「token 失效」。
+
+    账号在 PerfDog 任务系统没有用户记录时，官方接口返回 success:false、
+    message 为「taskUser is empty」，但同一 token 的报告接口完全可用。
+    这不是验证失败，视为空任务列表；其余错误（含 token 失效）照常抛出。
+    """
+    try:
+        return cached_call(token, "perfdog_list_tasks", ttl=ttl, force=force)
+    except McpToolError as exc:
+        if str(exc).strip().lower() == "taskuser is empty":
+            return {"tasks": []}
+        raise
+
+
 STATIC = os.path.join(resource_dir(), "static")
 
 # 表格结果缓存：同一账号 + 同一选择 + 同一模板，60 秒内直接复用。
@@ -327,7 +342,8 @@ def login(x_perfdog_token: Optional[str] = Header(None)):
     token = need_token(x_perfdog_token)
     # 用 perfdog_list_tasks 作为「探针」：token 无效时 MCP 会返回 success:false，
     # 被 core/fetch.check() 转成 McpAuthError → 401 → 前端弹 token 框。
-    out = cached_call(token, "perfdog_list_tasks", ttl=30, force=True)
+    # 账号没有任务（taskUser is empty）不算失败，见 list_tasks()。
+    out = list_tasks(token, force=True)
 
     uid = user_id(token)                 # token 的哈希，作为个人数据的目录名
     settings = storage.get_settings(uid)
@@ -345,7 +361,7 @@ def login(x_perfdog_token: Optional[str] = Header(None)):
 @app.get("/api/tasks")
 def tasks(x_perfdog_token: Optional[str] = Header(None)):
     token = need_token(x_perfdog_token)
-    out = cached_call(token, "perfdog_list_tasks", ttl=30)
+    out = list_tasks(token)
     return {"tasks": [{"task_id": t.get("task_id"), "task_name": t.get("task_name"),
                        "creator": t.get("creator"), "last_update_time": t.get("last_update_time")}
                       for t in out.get("tasks") or []]}
@@ -661,7 +677,7 @@ def multi_tasks(x_perfdog_token: Optional[str] = Header(None),
     errors: List[Dict[str, str]] = []
     for account in ctx["accounts"]:
         try:
-            data = cached_call(account["token"], "perfdog_list_tasks", ttl=30)
+            data = list_tasks(account["token"])
             for task in data.get("tasks") or []:
                 tid = task.get("task_id")
                 out.append({
@@ -824,7 +840,7 @@ def multi_stats(body: Dict[str, Any] = Body(...),
         result = {"account_id": account["account_id"], "alias": account["alias"],
                   "tasks": 0, "reports": 0, "error": ""}
         try:
-            tasks = cached_call(account["token"], "perfdog_list_tasks", ttl=60)
+            tasks = list_tasks(account["token"], ttl=60)
             result["tasks"] = len(tasks.get("tasks") or [])
             args: Dict[str, Any] = {"page_no": 1, "page_size": 1}
             if platform > 0:
