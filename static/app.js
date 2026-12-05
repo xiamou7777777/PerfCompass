@@ -322,7 +322,7 @@ const TEMPLATE = `
         <label for="report-links" class="field-label">报告链接或 ID</label>
         <textarea id="report-links" v-model="linksText" class="report-links" rows="3"
                   aria-describedby="report-links-hint" placeholder="粘贴 PerfDog 报告链接、report UUID 或数字 caseId"></textarea>
-        <p id="report-links-hint" class="hint import-hint">支持批量粘贴，可用换行、逗号或空格分隔。</p>
+        <p id="report-links-hint" class="hint import-hint">支持批量粘贴，可用换行、逗号或空格分隔。分享链接带 ?password= 时自动使用其中的密码。</p>
         <div class="row wrap import-actions">
           <t-select v-if="multiMode" v-model="pasteAccountId" :options="accountOptions" class="w-180" placeholder="报告所属账号" />
           <t-button theme="primary" :loading="resolving" @click="resolveFromText"><pd-icon name="search" /> 解析报告</t-button>
@@ -333,6 +333,7 @@ const TEMPLATE = `
         <div v-show="passwordOpen" id="report-password-row" class="row">
           <label v-if="passwordOpen" for="report-password" class="filter-label">分享密码</label>
           <input v-if="passwordOpen" id="report-password" v-model="password" class="report-search" type="password" autocomplete="off" />
+          <span v-if="passwordOpen" class="hint">链接里已带密码时无需填写；这里填的密码用于不带密码的链接。</span>
         </div>
       </div>
       <div v-if="srcTab==='task'" class="sec-body cc-task-browser">

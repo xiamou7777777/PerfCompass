@@ -87,6 +87,16 @@ def extract_ref(raw: str):
     return None, None
 
 
+def extract_password(raw: str) -> str:
+    """从分享链接里取出内嵌的 ?password=xxx；没有返回空。
+
+    PerfDog 带密码的分享链接把密码放在查询参数里，粘贴整条链接即可解析，
+    不必再手动填「分享密码」。只认 password 参数，不改动链接其它部分。
+    """
+    m = re.search(r"[?&]password=([^&#\s]+)", raw or "")
+    return m.group(1) if m else ""
+
+
 def parse_metadata(text: str) -> Dict[str, Any]:
     """解析 get_report_data 的 `## metadata` 块，外加单独一行的 metrics_available。
 

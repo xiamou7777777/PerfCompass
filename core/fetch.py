@@ -26,6 +26,7 @@ import copy
 import datetime as _dt
 import hashlib
 import json
+import re
 import threading
 import time
 import requests
@@ -35,8 +36,8 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from perfdog_mcp import McpAuthError, McpClient, McpError, McpToolError
 
-from .parse import (UUID_RE, extract_ref, normalize_platform, parse_label_stats,
-                    parse_metadata, to_number)
+from .parse import (UUID_RE, extract_ref, extract_password, normalize_platform,
+                    parse_label_stats, parse_metadata, to_number)
 
 CACHE_TTL = 3600.0
 MAX_WORKERS = 6
@@ -75,7 +76,10 @@ def check(out: Any, tool: str) -> Dict[str, Any]:
     前端就会弹「重新填 token」。
     """
     if isinstance(out, dict) and out.get("success") is False:
-        msg = str(out.get("message") or out.get("msg") or ("%s 返回失败" % tool))
+        # 官方接口有时把原因放在 error 字段（如 need password / mcp token invalid），
+        # 三个键都读，避免丢失真实原因，也避免影响 token 失效的分类。
+        msg = str(out.get("message") or out.get("msg") or out.get("error")
+                  or ("%s 返回失败" % tool))
         low = msg.lower()
         if "token" in low and any(w in low for w in ("invalid", "未配置", "过期", "expire", "无效")):
             raise McpAuthError("PerfDog token 无效或已过期：%s" % msg)
@@ -443,7 +447,7 @@ class ReportStore:
                   use_local_config: bool = False, force: bool = False, *,
                   safe_errors: bool = False) -> Tuple[List[ReportData], List[Dict[str, str]]]:
         uid = user_id(token or "local")
-        refs: List[Tuple[str, str, str]] = []  # (kind, value, source)
+        refs: List[Tuple[str, str, str, str]] = []  # (kind, value, source, 密码)
         seen_refs = set()
         errors: List[Dict[str, str]] = []
 
@@ -459,7 +463,11 @@ class ReportStore:
                 continue
             if (kind, value) not in seen_refs:
                 seen_refs.add((kind, value))
-                refs.append((kind, value, raw))
+                # 链接里内嵌的 ?password= 优先；没有才用表单里统一填的分享密码。
+                pw = extract_password(raw) or password
+                # 来源链接回显时抹掉密码，与「不回显凭据」的约定一致。
+                clean = re.sub(r"(password=)[^&#\s]+", r"\1***", raw)
+                refs.append((kind, value, clean, pw))
 
         def work(ref):
             """抓单个报告（在线程池里跑）。
@@ -468,7 +476,7 @@ class ReportStore:
             直接抛出去让整批失败——token 失效时继续跑其余报告没有意义，
             而且要让前端立刻弹 token 输入框。
             """
-            kind, value, source = ref
+            kind, value, source, pw = ref
             try:
                 # 输入本身就是 UUID 时，先看缓存，避免重复 3 次网络调用
                 if kind == "uuid" and not force:
@@ -478,7 +486,7 @@ class ReportStore:
 
                 client = clients.get()
                 # 数字 caseId 需要先换码成 UUID
-                rid = value if kind == "uuid" else resolve_cid(client, value, password)
+                rid = value if kind == "uuid" else resolve_cid(client, value, pw)
                 def load():
                     cached = None if force else self.get(uid, rid)
                     if cached:
@@ -487,9 +495,9 @@ class ReportStore:
                         # 完整报告依然保留 3 次重试；已有元数据无需重复抓取。
                         for attempt in range(3):
                             try:
-                                meta = None if force else self.get_metadata(uid, rid, password)
-                                rep = fetch_report(client, rid, source, password, metadata=meta,
-                                                   on_metadata=lambda: self.metadata(token, rid, clients, password, force))
+                                meta = None if force else self.get_metadata(uid, rid, pw)
+                                rep = fetch_report(client, rid, source, pw, metadata=meta,
+                                                   on_metadata=lambda: self.metadata(token, rid, clients, pw, force))
                                 self.put(uid, rep)
                                 return rep
                             except (McpAuthError, McpToolError):
@@ -498,7 +506,7 @@ class ReportStore:
                                 if attempt >= 2:
                                     raise
                                 time.sleep(.8 * (attempt + 1))
-                rep = self._report_flight.run(self._meta_key(uid, rid, password), load)
+                rep = self._report_flight.run(self._meta_key(uid, rid, pw), load)
                 return rep, None
             except McpAuthError:
                 raise
@@ -512,7 +520,10 @@ class ReportStore:
                     else:
                         detail = "无法解析报告数据，请检查原报告后重试。"
                 elif isinstance(exc, (McpError, McpToolError, ValueError)):
-                    detail = str(exc)
+                    if "need password" in str(exc).lower():
+                        detail = "该报告需要分享密码：请粘贴带 ?password= 的完整分享链接，或在「填写分享密码」中输入密码。"
+                    else:
+                        detail = str(exc)
                 else:
                     detail = "%s: %s" % (type(exc).__name__, exc)
                 return None, {"input": source, "error": detail}

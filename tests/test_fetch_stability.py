@@ -58,4 +58,48 @@ class StabilityTests(unittest.TestCase):
                 self.assertEqual(call.call_count,1)
         finally:client.close()
 
+    def test_link_password_overrides_form_password(self):
+        url = 'https://perfdog.qq.com/case_detail/%s?password=linkpw' % RID
+        with patch.object(fetch, 'make_client', return_value=self.client), \
+             patch.object(fetch, 'fetch_report', return_value=self.rep) as call:
+            rows, errs = self.store.load_many('test-token', [url], password='formpw')
+        self.assertEqual(rows, [self.rep]); self.assertEqual(errs, [])
+        self.assertEqual(call.call_args.args[3], 'linkpw')
+
+    def test_form_password_fallback_for_bare_uuid(self):
+        with patch.object(fetch, 'make_client', return_value=self.client), \
+             patch.object(fetch, 'fetch_report', return_value=self.rep) as call:
+            self.store.load_many('test-token', [RID], password='formpw')
+        self.assertEqual(call.call_args.args[3], 'formpw')
+
+    def test_need_password_gives_actionable_hint(self):
+        (rows, errs), _ = self.load(McpToolError('no permission or report not found: ret=19985 msg=need password'))
+        self.assertFalse(rows)
+        self.assertIn('分享密码', errs[0]['error'])
+
+    def test_error_echo_redacts_link_password(self):
+        url = 'https://perfdog.qq.com/case_detail/%s?password=secret123' % RID
+        with patch.object(fetch, 'make_client', return_value=self.client), \
+             patch.object(fetch, 'fetch_report', side_effect=McpToolError('need password')):
+            rows, errs = self.store.load_many('test-token', [url])
+        self.assertNotIn('secret123', errs[0]['input'])
+        self.assertIn('password=***', errs[0]['input'])
+
+
+class ExtractPasswordTests(unittest.TestCase):
+    def test_check_reads_error_key_and_classifies_auth(self):
+        with self.assertRaises(McpToolError) as ctx:
+            fetch.check({"success": False, "error": "ret=19985 msg=need password"}, "t")
+        self.assertIn("need password", str(ctx.exception))
+        with self.assertRaises(McpAuthError):
+            fetch.check({"success": False, "error": "mcp token invalid"}, "t")
+
+    def test_variants(self):
+        from core.parse import extract_password
+        self.assertEqual(extract_password('https://perfdog.qq.com/case_detail/x?password=abc'), 'abc')
+        self.assertEqual(extract_password('https://perfdog.qq.com/case_detail/x?from=share&password=abc&z=1'), 'abc')
+        self.assertEqual(extract_password('https://perfdog.qq.com/case_detail/x'), '')
+        self.assertEqual(extract_password(RID), '')
+        self.assertEqual(extract_password(''), '')
+
 if __name__=='__main__':unittest.main()
