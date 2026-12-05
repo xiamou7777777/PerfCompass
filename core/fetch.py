@@ -137,20 +137,34 @@ class ReportData:
         return str(self.meta.get("device_id") or self.device_details.get("SerialNum") or "").strip()
 
     def detected_connection(self) -> str:
-        """按报告声明的功耗/电池指标给出「临时推断」；不是原始连接字段。
+        """按报告声明的 Battery 功耗指标给出「临时推断」；不是原始连接字段。
 
         PerfDog MCP 的 metadata、device_details、statistic_setting 和 Case 搜索
-        都没有 USB/WiFi/有线/无线字段，无法拿到可靠连接类型。按用户 2026-11-15
-        的要求临时恢复简单规则：移动端报告只要声明了功耗/电池指标就推断为无线，
-        没有则推断为有线。这个规则并不权威（USB 供电也可能上报电池数据，缺少
-        功耗也不一定是有线），所以界面必须标「（推断）」，并允许个人设置里的
-        人工标记覆盖；非移动端一律不推断。
+        都没有 USB/WiFi/有线/无线字段，无法拿到可靠连接类型。临时规则（2026-12-05
+        修正）：iOS/Android 有线采集时设备在充电，采不到 Battery 功耗（功率/电流/
+        电压），只有无线能采到；所以移动端报告声明了这些功耗指标就推断为无线，
+        没有则推断为有线。注意电池温度（BTemp）、电量（BatteryLevel）和 iOS
+        Energy 有线也能采，不能当作无线依据。推断仍不是权威值，界面必须标
+        「（推断）」，并允许个人设置里的人工标记覆盖；非移动端一律不推断。
         """
         if self.platform not in ("Android", "iOS", "HarmonyOS"):
             return ""
         names = {str(x).strip().lower() for x in (self.declared or []) if str(x).strip()}
-        has_power = any(("power" in name) or ("battery" in name) for name in names)
+        has_power = any(self._is_power_metric(name) for name in names)
         return "wireless" if has_power else "wired"
+
+    @staticmethod
+    def _is_power_metric(name: str) -> bool:
+        """只认「必须无线才能采」的 Battery 功耗指标。
+
+        命中：power（battery_power_avg/sum、frame_power、power_watt 等）、
+        电池电流/电压（battery_current_avg、battery_voltage_avg）。
+        排除：电池温度（battery_temp_avg/temp_battery）、电量（battery_level_avg），
+        这些有线也能采到；iOS Energy（cpu_energy 等）不含上述关键词，天然不命中。
+        """
+        if "temp" in name or "level" in name:
+            return False
+        return "power" in name or ("battery" in name and ("current" in name or "voltage" in name))
 
     def summary(self) -> Dict[str, Any]:
         m = self.meta

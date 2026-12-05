@@ -66,7 +66,7 @@ INFO_ITEMS: List[Dict[str, Any]] = [
     {"id": "info:device",      "label": "设备"},
     {"id": "info:serial",      "label": "设备序列号"},
     {"id": "info:platform",    "label": "平台"},
-    # PerfDog 接口没有连接方式字段：人工标记优先，未标记时才使用功耗/电池临时推断
+    # PerfDog 接口没有连接方式字段：人工标记优先，未标记时才用 Battery 功耗指标临时推断
     {"id": "info:connection",  "label": "连接方式"},
     {"id": "info:tier",        "label": "档位"},
     {"id": "info:os",          "label": "系统版本"},

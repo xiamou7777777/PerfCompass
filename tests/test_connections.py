@@ -111,6 +111,25 @@ class ConnectionTests(unittest.TestCase):
         self.assertEqual(cell['icon'], 'wired')
         self.assertTrue(cell.get('auto'))
 
+    def test_battery_temp_or_level_alone_infers_wired(self):
+        # 电池温度（BTemp）、电量（BatteryLevel）有线也能采到，不能当作无线依据
+        self.rep.declared = ['fps', 'battery_temp_avg', 'battery_level_avg', 'temp_battery']
+        tbl = build_table([self.rep], self.body['selection'], self.tpl)
+        cell = tbl['rows'][0]['cells'][1]
+        self.assertEqual(cell['t'], '有线（推断）')
+        self.assertEqual(cell['icon'], 'wired')
+        self.assertTrue(cell.get('auto'))
+
+    def test_battery_current_or_voltage_infers_wireless(self):
+        # 电池电流/电压属于 Battery 功耗，只有无线（不充电）才能采到
+        self.rep.declared = ['fps', 'battery_current_avg', 'battery_voltage_avg',
+                             'battery_temp_avg']
+        tbl = build_table([self.rep], self.body['selection'], self.tpl)
+        cell = tbl['rows'][0]['cells'][1]
+        self.assertEqual(cell['t'], '无线（推断）')
+        self.assertEqual(cell['icon'], 'wireless')
+        self.assertTrue(cell.get('auto'))
+
     def test_manual_mark_is_rendered(self):
         self.rep.declared = ['fps', 'power_watt']
         tbl = build_table([self.rep], self.body['selection'], self.tpl,

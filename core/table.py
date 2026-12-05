@@ -52,9 +52,10 @@ def number_format_code(decimals: int, thousands: bool = False,
 def connection_mode(rep: ReportData, connections: Optional[Dict[str, str]] = None):
     """返回 (模式, 是否推断)。
 
-    人工标记优先。没有人工标记时，按用户要求临时用「有功耗/电池指标=无线，
-    没有=有线」推断，并由界面标「（推断）」；PerfDog 没有可靠连接字段，
-    这个推断不是权威值，非移动端不推断。
+    人工标记优先。没有人工标记时，临时用「有 Battery 功耗指标（功率/电流/电压）
+    =无线，没有=有线」推断（有线充电时采不到功耗；电池温度/电量不算依据），
+    并由界面标「（推断）」；PerfDog 没有可靠连接字段，这个推断不是权威值，
+    非移动端不推断。
     """
     manual = str((connections or {}).get(rep.report_id) or "")
     if manual in ("wired", "wireless"):

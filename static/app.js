@@ -386,7 +386,7 @@ const TEMPLATE = `
                  @click="goProject(p)" @close="toggleFavProject(p)">{{ p }}</t-tag>
         </div>
         <div class="hint" style="margin:6px 0 0">
-          采集方式：有功耗/电池数据时临时推断为无线，没有则推断为有线，并标「（推断）」；PerfDog 没有可靠连接字段，可在下拉框里手动改，人工标记优先。
+          采集方式：有 Battery 功耗数据（功率/电流/电压，只有无线能采到）时临时推断为无线，没有则推断为有线，并标「（推断）」；电池温度、电量有线也能采，不作为依据。PerfDog 没有可靠连接字段，可在下拉框里手动改，人工标记优先。
         </div>
         <div class="case-wrap">
           <table class="case-table">
@@ -528,7 +528,7 @@ const TEMPLATE = `
             </div>
             <div class="rep-sub">{{ Math.round(r.duration || 0) }}s · {{ r.os }}</div>
             <div class="rep-conn" v-if="isMobilePlatform"
-                 title="有功耗/电池数据时临时推断为无线，没有则推断为有线；按钮可人工覆盖">
+                 title="有 Battery 功耗数据（功率/电流/电压）时临时推断为无线，没有则推断为有线；按钮可人工覆盖">
               <button class="conn-btn" :class="{ active: connOf(r) === 'wired', 'is-wired': connOf(r) === 'wired' }"
                       :title="connManual(r) === 'wired' ? '已手动标记为有线，再次点击取消' : '手动标记为有线'"
                       @click.stop="setConnection(r, 'wired')"><pd-icon name="wired" :size="12" />有线</button>
@@ -2612,7 +2612,7 @@ const app = createApp({
     caseConnTitle(c) {
       const info = this.caseConnInfo(c);
       if (info && info.manual) return '个人手动标记；改选「未标注」可清除，恢复自动推断';
-      if (info) return '根据报告里的功耗/电池指标临时推断；可下拉手动改';
+      if (info) return '根据报告里的 Battery 功耗指标（功率/电流/电压）临时推断；可下拉手动改';
       return 'PerfDog 接口不返回连接方式；正在识别或识别失败，可手动选择';
     },
     /** 轻量逐条补全当前页的推断值；列表先出来，不阻塞。 */
