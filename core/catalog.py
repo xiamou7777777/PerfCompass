@@ -17,6 +17,7 @@
     普通 id     标准统计指标（fps_avg、jank、cpu_app……）
     v:xxx       判定列（判定、超标项）
     另有动态列 gc:<原始字段名>：只保留真正的 GPU Counter 原始统计字段。
+    另有动态列 wd:<原始字段名>：Windows 每卡 GPU / 每磁盘指标（数量随机器而变）。
 
 【取值来源 src 的四种写法】
     "fps_avg"                        所有平台都读同一个统计字段
@@ -33,13 +34,14 @@ from __future__ import annotations
 
 import copy
 import math
+import re
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 # _m 是「写目录条目」的简写工厂，避免每条都写一长串 dict(...)
 _M = dict
 
 
-def _m(id, label, src, unit="", fmt=2, good="", desc="", platforms=None):
+def _m(id, label, src, unit="", fmt=2, good="", desc="", platforms=None, scale=1):
     """构造一个指标定义。
 
     id        列的唯一标识（模板里存的就是它，改 id 会让老模板失效，尽量别改）
@@ -50,9 +52,20 @@ def _m(id, label, src, unit="", fmt=2, good="", desc="", platforms=None):
     good      high/low，决定新增规则时的默认比较方向
     desc      悬浮提示 / 说明页里的补充解释
     platforms 限定平台（None=所有平台）
+    scale     取值换算系数（原始字段单位 -> 显示单位），1 表示不换算
     """
-    return {"id": id, "label": label, "src": src, "unit": unit, "fmt": fmt,
-            "good": good, "desc": desc, "platforms": platforms}
+    d = {"id": id, "label": label, "src": src, "unit": unit, "fmt": fmt,
+         "good": good, "desc": desc, "platforms": platforms}
+    if scale != 1:
+        d["scale"] = scale
+    return d
+
+
+# 字节 -> MB（PerfDog Web 对 GPU 显存 / IO 字节字段的换算口径：/1024/1024）
+_BYTES_TO_MB = 1.0 / (1024 * 1024)
+# 除 Windows 外的平台：移动端/主机沿用原有字段，Windows 用专属字段
+_NO_WIN = ["Android", "iOS", "HarmonyOS", "Switch", "PlayStation", "Xbox"]
+_WIN = ["Windows"]
 
 
 # ---------------------------------------------------------------------------
@@ -127,9 +140,34 @@ GROUPS: List[Tuple[str, List[Dict[str, Any]]]] = [
         _m("cpu_app",        "Avg(AppCPU) [%]",     "cpu_app_avg",        good="low"),
         _m("cpu_app_le60",   "AppCPU<=60% [%]",     "cpu_app_le_60_avg",  good="high"),
         _m("cpu_app_le80",   "AppCPU<=80% [%]",     "cpu_app_le_80_avg",  good="high"),
-        _m("cpu_total",      "Avg(TotalCPU) [%]",   "cpu_avg",            good="low"),
-        _m("cpu_total_le60", "TotalCPU<=60% [%]",   "cpu_le_60_avg",      good="high"),
-        _m("cpu_total_le80", "TotalCPU<=80% [%]",   "cpu_le_80_avg",      good="high"),
+        # Windows 专属：进程 User/Kernal 拆分、CPU 频率、进程树 CPU（名称照 Web Windows 端）
+        _m("cpu_app_user",      "Avg(AppUserCPU) [%]",   "cpu_app_user_avg",      good="low", platforms=_WIN),
+        _m("cpu_app_user_le60", "AppUserCPU<=60% [%]",   "cpu_app_user_le_60_avg", good="high", platforms=_WIN),
+        _m("cpu_app_user_le80", "AppUserCPU<=80% [%]",   "cpu_app_user_le_80_avg", good="high", platforms=_WIN),
+        _m("cpu_app_kernel",      "Avg(AppKernelCPU) [%]",   "cpu_app_kernel_avg",      good="low", platforms=_WIN),
+        _m("cpu_app_kernel_le60", "AppKernelCPU<=60% [%]",   "cpu_app_kernel_le_60_avg", good="high", platforms=_WIN),
+        _m("cpu_app_kernel_le80", "AppKernelCPU<=80% [%]",   "cpu_app_kernel_le_80_avg", good="high", platforms=_WIN),
+        _m("cpu_clock", "Avg(CpuClock) [GHz]", "cpu_clock_avg", good="", platforms=_WIN,
+           scale=1e-9, desc="CPU 频率，原始字段为 Hz，换算为 GHz"),
+        _m("tree_cpu",          "Avg(AppTreeCPU) [%]",       "tree_cpu_app_avg",       good="low", platforms=_WIN),
+        _m("tree_cpu_le60",     "AppTreeCPU<=60% [%]",       "tree_cpu_app_le_60_avg", good="high", platforms=_WIN),
+        _m("tree_cpu_le80",     "AppTreeCPU<=80% [%]",       "tree_cpu_app_le_80_avg", good="high", platforms=_WIN),
+        _m("tree_cpu_user",      "Avg(AppTreeUserCPU) [%]",   "tree_cpu_app_user_avg",      good="low", platforms=_WIN),
+        _m("tree_cpu_user_le60", "AppTreeUserCPU<=60% [%]",   "tree_cpu_app_user_le_60_avg", good="high", platforms=_WIN),
+        _m("tree_cpu_user_le80", "AppTreeUserCPU<=80% [%]",   "tree_cpu_app_user_le_80_avg", good="high", platforms=_WIN),
+        _m("tree_cpu_kernel",      "Avg(AppTreeKernelCPU) [%]",   "tree_cpu_app_kernel_avg",      good="low", platforms=_WIN),
+        _m("tree_cpu_kernel_le60", "AppTreeKernelCPU<=60% [%]",   "tree_cpu_app_kernel_le_60_avg", good="high", platforms=_WIN),
+        _m("tree_cpu_kernel_le80", "AppTreeKernelCPU<=80% [%]",   "tree_cpu_app_kernel_le_80_avg", good="high", platforms=_WIN),
+        # TotalCPU：Windows 报告的系统 CPU 字段是 cpu_sys_*，移动端是 cpu_*
+        _m("cpu_total",      "Avg(TotalCPU) [%]",
+           {"Windows": "cpu_sys_avg", "*": "cpu_avg"}, good="low"),
+        _m("cpu_total_le60", "TotalCPU<=60% [%]",
+           {"Windows": "cpu_sys_le_60_avg", "*": "cpu_le_60_avg"}, good="high"),
+        _m("cpu_total_le80", "TotalCPU<=80% [%]",
+           {"Windows": "cpu_sys_le_80_avg", "*": "cpu_le_80_avg"}, good="high"),
+        _m("cpu_utility",      "Avg(TotalCPU_utility) [%]",   "cpu_sys_utility_avg",      good="low", platforms=_WIN),
+        _m("cpu_utility_le60", "TotalCPU_utility<=60% [%]",   "cpu_sys_utility_le_60_avg", good="high", platforms=_WIN),
+        _m("cpu_utility_le80", "TotalCPU_utility<=80% [%]",   "cpu_sys_utility_le_80_avg", good="high", platforms=_WIN),
         _m("ncpu_app",       "Avg(AppCPU Normalized) [%]",   "nmd_cpu_app_avg", good="low"),
         _m("ncpu_app_le60",  "AppCPU Normalized<=60% [%]",   "nmd_cpu_app_le_60_avg", good="high"),
         _m("ncpu_app_le80",  "AppCPU Normalized<=80% [%]",   "nmd_cpu_app_le_80_avg", good="high"),
@@ -138,8 +176,8 @@ GROUPS: List[Tuple[str, List[Dict[str, Any]]]] = [
         _m("ncpu_total_le80","TotalCPU Normalized<=80% [%]", "nmd_cpu_le_80_avg", good="high"),
     ]),
     ("Memory", [
-        _m("mem_avg",        "Avg(Memory) [MB]",        "mem_use_avg",        fmt=1, good="low"),
-        _m("mem_peak",       "Peak(Memory) [MB]",       "mem_use_max",        fmt=1, good="low"),
+        _m("mem_avg",        "Avg(Memory) [MB]",        "mem_use_avg",        fmt=1, good="low", platforms=_NO_WIN),
+        _m("mem_peak",       "Peak(Memory) [MB]",       "mem_use_max",        fmt=1, good="low", platforms=_NO_WIN),
         _m("swap_avg",       "Avg(SwapMemory) [MB]",    "mem_swap_avg",       fmt=1, good="low", platforms=["Android"]),
         _m("swap_peak",      "Peak(SwapMemory) [MB]",   "mem_swap_max",       fmt=1, good="low", platforms=["Android"]),
         _m("memswap_avg",    "Avg(Memory+Swap) [MB]",   "mem_swap_and_use_avg", fmt=1, good="low", platforms=["Android"]),
@@ -148,14 +186,32 @@ GROUPS: List[Tuple[str, List[Dict[str, Any]]]] = [
         _m("real_peak",      "Peak(RealMemory) [MB]",   "mem_real_max",       fmt=1, good="low", platforms=["iOS"]),
         _m("xcode_avg",      "Avg(XcodeMemory) [MB]",   "mem_xcode_avg",      fmt=1, good="low", platforms=["iOS"]),
         _m("xcode_peak",     "Peak(XcodeMemory) [MB]",  "mem_xcode_max",      fmt=1, good="low", platforms=["iOS"]),
-        _m("virt_avg",       "Avg(VirtualMemory) [MB]", "mem_virtual_avg",    fmt=1, good="low"),
-        _m("virt_peak",      "Peak(VirtualMemory) [MB]","mem_virtual_max",    fmt=1, good="low"),
-        _m("avail_avg",      "Avg(AvailableMemory) [MB]","mem_avai_avg",      fmt=1, good="high"),
-        _m("avail_max",      "Max(AvailableMemory) [MB]","mem_avai_max",      fmt=1, good="high"),
+        _m("virt_avg",       "Avg(VirtualMemory) [MB]", "mem_virtual_avg",    fmt=1, good="low", platforms=_NO_WIN),
+        _m("virt_peak",      "Peak(VirtualMemory) [MB]","mem_virtual_max",    fmt=1, good="low", platforms=_NO_WIN),
+        _m("avail_avg",      "Avg(AvailableMemory) [MB]","mem_avai_avg",      fmt=1, good="high", platforms=_NO_WIN),
+        _m("avail_max",      "Max(AvailableMemory) [MB]","mem_avai_max",      fmt=1, good="high", platforms=_NO_WIN),
         _m("pdirty_avg",     "Avg(PrivateDirty) [MB]",  "mem_private_dirty_avg", fmt=1, good="low", platforms=["Android"]),
         _m("pdirty_peak",    "Peak(PrivateDirty) [MB]", "mem_private_dirty_max", fmt=1, good="low", platforms=["Android"]),
         _m("pclean_avg",     "Avg(PrivateClean) [MB]",  "mem_private_clean_avg", fmt=1, good="low", platforms=["Android"]),
         _m("pclean_peak",    "Peak(PrivateClean) [MB]", "mem_private_clean_max", fmt=1, good="low", platforms=["Android"]),
+        # Windows 专属内存指标：PerfDog Web Windows 端用 WorkingSet/PrivateBytes/
+        # VirtualBytes/AvailableMemory/PageFaults/Heap 这套字段（原始值即 MB）
+        _m("win_ws_avg",       "Avg(WorkingSet) [MB]",        "working_set_avg",       fmt=1, good="low", platforms=_WIN),
+        _m("win_ws_peak",      "Peak(WorkingSet) [MB]",       "working_set_max",       fmt=1, good="low", platforms=_WIN),
+        _m("win_ws_private",   "Avg(WorkingSetPrivate) [MB]", "private_working_set_avg", fmt=1, good="low", platforms=_WIN),
+        _m("win_ws_shareable", "Avg(WorkingSetShareable) [MB]", "shareable_working_set_avg", fmt=1, good="low", platforms=_WIN),
+        _m("win_pb_avg",       "Avg(PrivateBytes) [MB]",      "private_bytes_avg",     fmt=1, good="low", platforms=_WIN),
+        _m("win_pb_peak",      "Peak(PrivateBytes) [MB]",     "private_bytes_max",     fmt=1, good="low", platforms=_WIN),
+        _m("win_vb_avg",       "Avg(VirtualBytes) [MB]",      "virtual_bytes_avg",     fmt=1, good="low", platforms=_WIN),
+        _m("win_vb_peak",      "Peak(VirtualBytes) [MB]",     "virtual_bytes_max",     fmt=1, good="low", platforms=_WIN),
+        _m("win_avail_avg",    "Avg(AvailableMemory) [MB]",   "sys_avai_mem_avg",      fmt=1, good="high", platforms=_WIN),
+        _m("win_avail_peak",   "Peak(AvailableMemory) [MB]",  "sys_avai_mem_max",      fmt=1, good="high", platforms=_WIN),
+        _m("win_pf_avg",       "Avg(PageFaults)",             "page_faults_avg",       fmt=0, good="low", platforms=_WIN),
+        _m("win_pf_peak",      "Peak(PageFaults)",            "page_faults_max",       fmt=0, good="low", platforms=_WIN),
+        _m("win_heap_committed", "Avg(HeapCommitted) [MB]",   "heap_committed_avg",    fmt=1, platforms=_WIN),
+        _m("win_heap_allocated", "Avg(HeapAllocated) [MB]",   "heap_allocated_avg",    fmt=1, platforms=_WIN),
+        _m("win_heap_reserved",  "Avg(HeapReserved) [MB]",    "heap_reserved_avg",     fmt=1, platforms=_WIN),
+        _m("win_heap_count",     "Avg(HeapCount)",            "heap_count_avg",        fmt=0, platforms=_WIN),
     ]),
     ("Memory Detail", [
         _m("md_native",   "Avg(NativePSS) [MB]",   "mem_native_pss_avg",   fmt=1, good="low"),
@@ -196,16 +252,37 @@ GROUPS: List[Tuple[str, List[Dict[str, Any]]]] = [
         _m("net_recv_10m",  "Recv [KB/10min]",      "net_recv_pre_10m_avg", fmt=1, good="low"),
         _m("net_send_10m",  "Send [KB/10min]",      "net_send_pre_10m_avg", fmt=1, good="low"),
     ]),
+    ("Render", [
+        _m("draw_call",       "Avg(DrawCall)",  "draw_call_avg",       fmt=1, platforms=_WIN,
+           desc="平均每帧 DrawCall 数"),
+        _m("primitive_count", "Avg(Primitive)", "primitive_count_avg", fmt=0, platforms=_WIN,
+           desc="平均每帧图元（Primitive）数"),
+    ]),
+    ("IO", [
+        _m("io_read_cnt",   "Avg(IOReadCount)",      "io_read_opt_count_avg",  fmt=1, platforms=_WIN,
+           desc="进程每秒 IO 读取次数"),
+        _m("io_read_bytes", "Avg(IOReadBytes) [MB]", "io_read_bytes_avg",      fmt=2, good="low",
+           platforms=_WIN, scale=_BYTES_TO_MB, desc="进程每秒 IO 读取字节数，换算为 MB"),
+        _m("io_write_cnt",   "Avg(IOWriteCount)",      "io_write_opt_count_avg", fmt=1, platforms=_WIN,
+           desc="进程每秒 IO 写入次数"),
+        _m("io_write_bytes", "Avg(IOWriteBytes) [MB]", "io_write_bytes_avg",     fmt=2, good="low",
+           platforms=_WIN, scale=_BYTES_TO_MB, desc="进程每秒 IO 写入字节数，换算为 MB"),
+    ]),
+    ("Process", [
+        _m("thread_count", "Avg(ThreadCount)", "thread_count_avg", fmt=1, platforms=_WIN),
+        _m("handle_count", "Avg(HandleCount)", "handle_count_avg", fmt=1, platforms=_WIN),
+    ]),
     ("Power", [
-        _m("pw_current",  "Avg(Current) [mA]",     "battery_current_avg", fmt=1, good="low"),
-        _m("pw_voltage",  "Avg(Voltage) [mV]",     "battery_voltage_avg", fmt=1),
-        _m("pw_power",    "Avg(Power) [mW]",       "battery_power_avg",   fmt=1, good="low"),
-        _m("pw_sum",      "Sum(Battery) [mWh]",    "battery_power_sum",   fmt=1, good="low"),
+        # PC（Windows）没有电池/屏幕亮度这些采集项，整组排除 Windows
+        _m("pw_current",  "Avg(Current) [mA]",     "battery_current_avg", fmt=1, good="low", platforms=_NO_WIN),
+        _m("pw_voltage",  "Avg(Voltage) [mV]",     "battery_voltage_avg", fmt=1, platforms=_NO_WIN),
+        _m("pw_power",    "Avg(Power) [mW]",       "battery_power_avg",   fmt=1, good="low", platforms=_NO_WIN),
+        _m("pw_sum",      "Sum(Battery) [mWh]",    "battery_power_sum",   fmt=1, good="low", platforms=_NO_WIN),
         _m("pw_fpower",   "FPower [mW/FPS]",       "frame_power",         good="low",
-           desc="帧能耗 = 平均功率 / 平均帧率"),
-        _m("pw_level",    "Avg(BatteryLevel) [%]", "battery_level_avg",   fmt=1),
-        _m("pw_bright",   "Avg(Brightness)",       "screen_brightness_avg", fmt=0),
-        _m("pw_refresh",  "Avg(RefreshRate) [Hz]", "screen_refresh_rate_avg", fmt=0),
+           desc="帧能耗 = 平均功率 / 平均帧率", platforms=_NO_WIN),
+        _m("pw_level",    "Avg(BatteryLevel) [%]", "battery_level_avg",   fmt=1, platforms=_NO_WIN),
+        _m("pw_bright",   "Avg(Brightness)",       "screen_brightness_avg", fmt=0, platforms=_NO_WIN),
+        _m("pw_refresh",  "Avg(RefreshRate) [Hz]", "screen_refresh_rate_avg", fmt=0, platforms=_NO_WIN),
         _m("en_cpu",      "Energy CPU",            "cpu_energy",       good="low", platforms=["iOS"]),
         _m("en_gpu",      "Energy GPU",            "gpu_energy",       good="low", platforms=["iOS"]),
         _m("en_net",      "Energy Network",        "net_energy",       good="low", platforms=["iOS"]),
@@ -214,10 +291,12 @@ GROUPS: List[Tuple[str, List[Dict[str, Any]]]] = [
         _m("en_overhead", "Energy Overhead",       "overhead_energy",  good="low", platforms=["iOS"]),
     ]),
     ("Temperature", [
-        _m("t_cpu",     "Avg(CTemp) [℃]",       "cpu_temp_avg",       fmt=1, good="low"),
-        _m("t_gpu",     "Avg(GTemp) [℃]",       "gpu_temp_avg",       fmt=1, good="low"),
-        _m("t_battery", "Avg(BTemp) [℃]",       "battery_temp_avg",   fmt=1, good="low"),
-        _m("t_thermal", "Avg(ThermalStatus)",   "thermal_status_avg", good="low"),
+        # Windows 的 GPU 温度按卡拆分（gpu_temp_avg_0/1…），走 wd: 动态列；
+        # CTemp/BTemp/ThermalStatus 是移动端采集项，PC 报告没有
+        _m("t_cpu",     "Avg(CTemp) [℃]",       "cpu_temp_avg",       fmt=1, good="low", platforms=_NO_WIN),
+        _m("t_gpu",     "Avg(GTemp) [℃]",       "gpu_temp_avg",       fmt=1, good="low", platforms=_NO_WIN),
+        _m("t_battery", "Avg(BTemp) [℃]",       "battery_temp_avg",   fmt=1, good="low", platforms=_NO_WIN),
+        _m("t_thermal", "Avg(ThermalStatus)",   "thermal_status_avg", good="low", platforms=_NO_WIN),
     ]),
     ("Other", [
         _m("ios_ctx",     "Avg(CtxSwitch)",        "switch_avg",               fmt=0, platforms=["iOS"]),
@@ -336,6 +415,71 @@ def gpu_counter_label(key: str) -> str:
     return "[%s] %s (%s)" % (head, name or rest, agg or "")
 
 
+# ---------------------------------------------------------------------------
+# Windows 每卡 GPU / 每磁盘动态列（wd:<原始字段名>）
+#   GPU/磁盘数量随机器而变，固定写死在目录里不现实：
+#   gpu_temp_avg_0/1、gpu_mem_dedicated_avg_0、disk_read_speed_avg_0、
+#   AppGUsage3D(0)_avg_0 等。名称与单位照 PerfDog Web Windows 端：
+#   GTemp0 [℃]、AppDedicated0 [MB]（原始字节 /1024/1024）、DiskRead0 [KB/s]。
+# ---------------------------------------------------------------------------
+WIN_DYN_PREFIX = "wd:"
+_AGG_LABEL = {"avg": "Avg", "max": "Peak"}
+
+_RE_WIN_GPU_TEMP = re.compile(r"^gpu_temp_(avg|max)_(\d+)$")
+_RE_WIN_GPU_MEM = re.compile(
+    r"^gpu_mem_(app_dedicated|app_shared|dedicated|shared)_(avg|max)_(\d+)$")
+_RE_WIN_DISK = re.compile(r"^disk_(read_speed|write_speed|queue_length)_(avg|max)_(\d+)$")
+_RE_WIN_GUSAGE = re.compile(r"^((?:App|Total)GUsage[^(]*)\((\d+)\)_(avg|max)_(\d+)$")
+
+_WIN_GPU_MEM_NAME = {"app_dedicated": "AppDedicated", "app_shared": "AppShared",
+                     "dedicated": "Dedicated", "shared": "Shared"}
+_WIN_DISK_NAME = {"read_speed": ("DiskRead", "KB/s"),
+                  "write_speed": ("DiskWrite", "KB/s"),
+                  "queue_length": ("DiskQueueLength", "")}
+
+
+def windows_device_def(key: str) -> Optional[Dict[str, Any]]:
+    """Windows 每卡/每磁盘原始统计字段 -> 列定义；不是这类字段返回 None。"""
+    def _wd(label, unit, group, fmt=2, good="", scale=1):
+        d = {"id": WIN_DYN_PREFIX + key, "label": label, "src": key, "unit": unit,
+             "fmt": fmt, "good": good, "desc": key, "platforms": _WIN, "group": group}
+        if scale != 1:
+            d["scale"] = scale
+        return d
+
+    m = _RE_WIN_GPU_TEMP.match(key)
+    if m:
+        agg, n = m.groups()
+        return _wd("%s(GTemp%s) [℃]" % (_AGG_LABEL[agg], n), "℃", "GPU",
+                   fmt=1, good="low")
+    m = _RE_WIN_GPU_MEM.match(key)
+    if m:
+        name, agg, n = m.groups()
+        return _wd("%s(%s%s) [MB]" % (_AGG_LABEL[agg], _WIN_GPU_MEM_NAME[name], n),
+                   "MB", "GPU", fmt=1, good="low", scale=_BYTES_TO_MB)
+    m = _RE_WIN_DISK.match(key)
+    if m:
+        name, agg, n = m.groups()
+        pretty, unit = _WIN_DISK_NAME[name]
+        label = "%s(%s%s)" % (_AGG_LABEL[agg], pretty, n)
+        if unit:
+            label += " [%s]" % unit
+        return _wd(label, unit, "Disk")
+    m = _RE_WIN_GUSAGE.match(key)
+    if m:
+        engine, node, agg, gpu = m.groups()
+        name = "%s(%s)" % (engine, node)
+        if gpu != "0":
+            name += " [GPU%s]" % gpu
+        return _wd("%s(%s) [%%]" % (_AGG_LABEL[agg], name), "%", "GPU", good="low")
+    return None
+
+
+def is_windows_device_key(key: str) -> bool:
+    """判断一个统计字段是不是 Windows 每卡 GPU / 每磁盘指标。"""
+    return windows_device_def(key) is not None
+
+
 def source_keys(mdef: Dict[str, Any]) -> List[str]:
     """这个指标实际读了哪些 PerfDog 统计字段。"""
     src = mdef.get("src")
@@ -426,6 +570,9 @@ def _canonical_any(mid: str) -> Optional[str]:
         return mid
     if mid.startswith(GC_PREFIX):
         return mid if mid[len(GC_PREFIX):] else None
+    if mid.startswith(WIN_DYN_PREFIX):
+        key = mid[len(WIN_DYN_PREFIX):]
+        return mid if is_windows_device_key(key) else None
     if mid.startswith(DYNAMIC_PREFIX):
         src = mid[len(DYNAMIC_PREFIX):]
         if not src:
@@ -433,6 +580,8 @@ def _canonical_any(mid: str) -> Optional[str]:
         # 旧 GPU Counter：无论 gc: 还是 d:，统一成 gc:<原始字段>
         if is_gpu_counter_key(src) or src.startswith("dyn_GPU_"):
             return GC_PREFIX + src
+        if is_windows_device_key(src):
+            return WIN_DYN_PREFIX + src
         target = _legacy_target(src)
         if target and target in _SRC_EXACT:
             return _SRC_EXACT[target]
@@ -446,6 +595,14 @@ def _allowed_platforms(mdef: Dict[str, Any]) -> List[str]:
     return [_norm_platform(p) for p in (mdef.get("platforms") or [])]
 
 
+# 老 Windows 模板里的移动端内存列 -> Windows 专属内存列（语义对应，避免老模板列被清空）
+WINDOWS_LEGACY_ID = {
+    "mem_avg": "win_ws_avg", "mem_peak": "win_ws_peak",
+    "virt_avg": "win_vb_avg", "virt_peak": "win_vb_peak",
+    "avail_avg": "win_avail_avg", "avail_max": "win_avail_peak",
+}
+
+
 def supports_platform(mid: str, platform: str) -> bool:
     """这个列 id 是否属于指定平台的标准目录。"""
     p = _norm_platform(platform)
@@ -453,6 +610,8 @@ def supports_platform(mid: str, platform: str) -> bool:
         return True
     if isinstance(mid, str) and mid.startswith(GC_PREFIX):
         return bool(mid[len(GC_PREFIX):])
+    if isinstance(mid, str) and mid.startswith(WIN_DYN_PREFIX):
+        return p == "Windows" and is_windows_device_key(mid[len(WIN_DYN_PREFIX):])
     if isinstance(mid, str) and mid.startswith(DYNAMIC_PREFIX):
         c = _canonical_any(mid)
         return bool(c) and c != mid and supports_platform(c, p)
@@ -469,6 +628,9 @@ def canonical_column_id(mid: str, platform: str) -> Optional[str]:
     p = _norm_platform(platform)
     if isinstance(mid, str) and (mid in INFO or mid in VERDICT):
         return mid
+    # 老 Windows 模板里的移动端内存列 -> Windows 专属内存列
+    if p == "Windows" and isinstance(mid, str) and mid in WINDOWS_LEGACY_ID:
+        return WINDOWS_LEGACY_ID[mid]
     # 旧版的合并 GPU 列按平台拆回真实指标（新目录本身不再提供 gpu_merged）
     if mid == "gpu_merged":
         if p in ("Android", "HarmonyOS"):
@@ -481,6 +643,10 @@ def canonical_column_id(mid: str, platform: str) -> Optional[str]:
         return None
     if c.startswith(GC_PREFIX):
         return c
+    if c.startswith(WIN_DYN_PREFIX):
+        return c if p == "Windows" else None
+    if p == "Windows" and c in WINDOWS_LEGACY_ID:
+        c = WINDOWS_LEGACY_ID[c]
     if c in LEGACY_METRICS:
         return None                     # 旧自造指标不进入新目录
     if not supports_platform(c, p):
@@ -507,6 +673,8 @@ def metric_def(mid: str) -> Optional[Dict[str, Any]]:
         return {"id": mid, "label": gpu_counter_label(key), "src": key, "unit": "",
                 "fmt": 2, "good": "", "desc": key, "platforms": None,
                 "group": "GPU Counter"}
+    if mid.startswith(WIN_DYN_PREFIX):
+        return windows_device_def(mid[len(WIN_DYN_PREFIX):])
     if mid.startswith(DYNAMIC_PREFIX):
         c = _canonical_any(mid)
         if not c or c == mid:
@@ -521,6 +689,9 @@ def group_of(mid: str) -> str:
         return "基础信息"
     if mid in VERDICT:
         return "判定"
+    if isinstance(mid, str) and mid.startswith(WIN_DYN_PREFIX):
+        wd = windows_device_def(mid[len(WIN_DYN_PREFIX):])
+        return wd["group"] if wd else "Other"
     if isinstance(mid, str) and (mid.startswith(DYNAMIC_PREFIX) or mid.startswith(GC_PREFIX)):
         c = _canonical_any(mid)
         if c and c != mid:
@@ -535,19 +706,23 @@ def metric_value(mdef: Dict[str, Any], stats: Dict[str, Any], platform: str) -> 
     None 和 0 是两回事——0 是「测到了 0」，None 是「没这个数据」。
     sum 类型（Avg(FPS+InterFrame)）要求每一项都有值，缺一项就整体缺失，
     绝不拿另一半凑一个假数。
+    scale（如 CPU 频率 Hz->GHz、显存/IO 字节->MB）在取到真实值后再换算。
     """
     src = mdef.get("src")
+    v = None
     if isinstance(src, str):
-        return _num(stats.get(src))
-    if isinstance(src, dict):
+        v = _num(stats.get(src))
+    elif isinstance(src, dict):
         key = src.get(platform) or src.get("*")
-        return _num(stats.get(key)) if key else None
-    if isinstance(src, tuple) and src and src[0] == "sum":
+        v = _num(stats.get(key)) if key else None
+    elif isinstance(src, tuple) and src and src[0] == "sum":
         vals = [_num(stats.get(k)) for k in src[1]]
-        if any(v is None for v in vals):
-            return None
-        return sum(vals)
-    return None
+        if not any(x is None for x in vals):
+            v = sum(vals)
+    if v is None:
+        return None
+    scale = mdef.get("scale", 1)
+    return v * scale if scale != 1 else v
 
 
 def _stat_dicts(rep: Any):
@@ -626,15 +801,29 @@ def build_catalog(reports: Iterable[Any] = (), platform: str = "") -> Dict[str, 
         if out_items:
             groups.append({"name": gname, "items": out_items})
 
-    # 动态部分只保留真实 GPU Counter 原始统计字段
+    # 动态部分：真实 GPU Counter 原始统计字段 + Windows 每卡 GPU / 每磁盘字段
     counter_avail: Dict[str, set] = {}
+    win_avail: Dict[str, set] = {}
     for st in stats_list:
         for key, val in st.items():
-            if not is_gpu_counter_key(key):
-                continue
             if _strict_number(val) is None:
                 continue
-            counter_avail.setdefault(key, set()).add(plat)
+            if is_gpu_counter_key(key):
+                counter_avail.setdefault(key, set()).add(plat)
+            elif plat == "Windows" and is_windows_device_key(key):
+                win_avail.setdefault(key, set()).add(plat)
+    # Windows 每卡 GPU / 每磁盘：按 GPU / Disk 分组追加（名称/单位见 windows_device_def）
+    for gname in ("GPU", "Disk"):
+        items = []
+        for key in sorted(win_avail):
+            wd = windows_device_def(key)
+            if wd["group"] != gname:
+                continue
+            items.append({"id": wd["id"], "label": wd["label"], "unit": wd["unit"],
+                          "good": wd["good"], "desc": key, "platforms": _WIN,
+                          "available": sorted(win_avail[key]), "keys": [key]})
+        if items:
+            groups.append({"name": gname, "collapsed": True, "items": items})
     if counter_avail:
         groups.append({"name": "GPU Counter", "collapsed": True, "items": [
             {"id": GC_PREFIX + key, "label": gpu_counter_label(key), "unit": "", "good": "",
@@ -668,6 +857,9 @@ def default_columns_for(platform: str = "") -> List[str]:
     elif p == "iOS":
         # 用户原来的默认就是 Avg(Memory)/Peak(Memory)，不要偷换成 RealMemory
         cols += ["gpu_device", "mem_avg", "mem_peak"]
+    elif p == "Windows":
+        # PC 内存看 WorkingSet（PerfDog Web Windows 端口径）
+        cols += ["win_ws_avg", "win_ws_peak"]
     else:
         cols += ["mem_avg", "mem_peak"]
     cols += ["v:verdict", "v:fails"]

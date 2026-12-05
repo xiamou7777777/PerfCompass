@@ -90,7 +90,9 @@ class StrictPlatformCatalogTest(unittest.TestCase):
         cat = C.build_catalog([], "PC")
         self.assertEqual(cat["platform"], "Windows")
         self.assertNotIn("gpu_usage", _ids(cat))
-        self.assertIn("mem_avg", _ids(cat))
+        # Windows 内存用专属字段（WorkingSet 等），不再复用移动端 Memory 列
+        self.assertIn("win_ws_avg", _ids(cat))
+        self.assertNotIn("mem_avg", _ids(cat))
 
     # -------------------------------------------------------------- 标准目录
     def test_no_unregistered_metrics_are_invented(self):
@@ -296,7 +298,9 @@ class StrictPlatformCatalogTest(unittest.TestCase):
         self.assertNotIn("real_avg", android)
         self.assertNotIn("gpu_usage", windows)
         self.assertNotIn("gpu_device", windows)
-        self.assertIn("mem_avg", windows)
+        self.assertIn("win_ws_avg", windows)
+        self.assertIn("win_ws_peak", windows)
+        self.assertNotIn("mem_avg", windows)
         self.assertIn("fps_avg", windows)
 
     # ------------------------------------------------------------ 模板适配
