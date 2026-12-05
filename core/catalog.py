@@ -212,12 +212,23 @@ GROUPS: List[Tuple[str, List[Dict[str, Any]]]] = [
         _m("win_heap_allocated", "Avg(HeapAllocated) [MB]",   "heap_allocated_avg",    fmt=1, platforms=_WIN),
         _m("win_heap_reserved",  "Avg(HeapReserved) [MB]",    "heap_reserved_avg",     fmt=1, platforms=_WIN),
         _m("win_heap_count",     "Avg(HeapCount)",            "heap_count_avg",        fmt=0, platforms=_WIN),
+        # Switch 专属内存指标（照 PerfDog Web Switch 端命名/单位；MonoHeap 原始即 KB）
+        _m("sw_avail",      "Avg(TotalAvailableMemorySize) [MB]", "avl_mem_avg",             fmt=1, good="high", platforms=["Switch"]),
+        _m("sw_used",       "Avg(TotalUsedMemorySize) [MB]",      "used_mem_avg",            fmt=1, good="low",  platforms=["Switch"]),
+        _m("sw_heap",       "Avg(TotalMemoryHeapSize) [MB]",      "mem_heap_avg",            fmt=1, platforms=["Switch"]),
+        _m("sw_heap_alloc", "Avg(AllocatedMemoryHeapSize) [MB]",  "allocated_mem_heap_avg",  fmt=1, platforms=["Switch"]),
+        _m("sw_program",    "Avg(ProgramSize) [MB]",              "program_size_avg",        fmt=1, platforms=["Switch"]),
+        _m("sw_threadstack","Avg(TotalThreadStackSize) [MB]",     "thread_stack_size_avg",   fmt=1, platforms=["Switch"]),
+        _m("sw_threads",    "Avg(ThreadCount)",                   "thread_count_avg",        fmt=0, platforms=["Switch"]),
+        _m("sw_mono_reserved", "Avg(MonoHeapReservedSize) [KB]",  "unity_mono_heap_reserved_avg", fmt=1, platforms=["Switch"]),
+        _m("sw_mono_used",     "Avg(MonoHeapUsedSize) [KB]",      "unity_mono_heap_used_avg",     fmt=1, platforms=["Switch"]),
     ]),
     ("Memory Detail", [
         _m("md_native",   "Avg(NativePSS) [MB]",   "mem_native_pss_avg",   fmt=1, good="low"),
         _m("md_gfx",      "Avg(Gfx) [MB]",         "mem_gfx_avg",          fmt=1, good="low"),
         _m("md_gl",       "Avg(GL) [MB]",          "mem_gl_avg",           fmt=1, good="low"),
         _m("md_egl",      "Avg(EGL mtrack) [MB]",  "mem_egl_mmap_avg",     fmt=1, good="low"),
+        _m("md_othermtrack", "Avg(Other mtrack) [MB]", "mem_other_mtrack_avg", fmt=1, good="low"),
         _m("md_java",     "Avg(JavaHeap) [MB]",    "mem_javaheap_avg",     fmt=1, good="low"),
         _m("md_java_max", "Peak(JavaHeap) [MB]",   "mem_javaheap_max",     fmt=1, good="low"),
         _m("md_dalvik",   "Avg(DalvikHeap) [MB]",  "mem_dalvikheap_avg",   fmt=1, good="low"),
@@ -225,6 +236,7 @@ GROUPS: List[Tuple[str, List[Dict[str, Any]]]] = [
         _m("md_so",       "Avg(.so mmap) [MB]",    "mem_so_mmap_avg",      fmt=1, good="low"),
         _m("md_unknown",  "Avg(Unknown) [MB]",     "mem_unknown_avg",      fmt=1, good="low"),
         _m("md_stack",    "Avg(Stack) [MB]",       "mem_stack_avg",        fmt=1, good="low"),
+        _m("md_cursor",   "Avg(Cursor) [MB]",      "mem_cursor_avg",       fmt=1, good="low"),
         _m("md_swappss",  "Avg(TotalSwapPss) [MB]","mem_total_swap_pss_avg", fmt=1, good="low"),
         _m("md_art",      "Avg(.art mmap) [MB]",   "mem_art_mmap_avg",     fmt=1),
         _m("md_dex",      "Avg(.dex mmap) [MB]",   "mem_dex_mmap_avg",     fmt=1),
@@ -316,13 +328,13 @@ for _g, _items in GROUPS:
 
 # ---------------------------------------------------------------------------
 # 显式平台限制：哪些平台才有这组指标
-#   · Memory Detail：Android / HarmonyOS
+#   · Memory Detail：Android（鸿蒙是另一套内存明细字段，走通用自适应 ad:）
 #   · Normalized CPU：Android
 #   · InterFrame：Android
 #   · iOS 专属：Real/Xcode Memory、Device/Render/Tiler、Energy、CtxSwitch 等（定义里已标）
 # ---------------------------------------------------------------------------
 for _mid in [m for m, g in METRIC_GROUP.items() if g == "Memory Detail"]:
-    METRICS[_mid]["platforms"] = ["Android", "HarmonyOS"]
+    METRICS[_mid]["platforms"] = ["Android"]
 for _mid in [m for m in METRICS if m.startswith("ncpu_")]:
     METRICS[_mid]["platforms"] = ["Android"]
 for _mid in ("inter_frame", "fps_interframe"):
@@ -520,6 +532,48 @@ def is_windows_device_key(key: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
+# 通用「标签数据」动态列（td:<原始字段名>）
+#   PerfDog 把主机(PS/Xbox)、自定义、流量、GPU 分组等数据用「头_标签_名_聚合」
+#   的字段名承载（如 Foo_PlayStationData_Bar_avg）。标签种类会随平台/版本增加，
+#   这里不写死清单：凡 _XxxData_ / _GpuGroup_ 这类标签都自动识别成 [头] 名 (聚合)，
+#   以后出现新标签也能直接出列。GPU Counter 仍走 gc:（历史兼容）；线程 CPU 数量
+#   会随进程洪水般增长、TableName 是字符串，二者不出列。
+# ---------------------------------------------------------------------------
+TD_PREFIX = "td:"
+_TAG_RE = re.compile(r"^(.+?)_([A-Za-z][A-Za-z0-9]*Data|ThreadCpuUsage|GpuGroup|TableName)_(.+)$")
+_TAG_GROUP = {"PlayStationData": "PlayStation", "XboxData": "Xbox",
+              "CustomData": "Custom Data", "trafficData": "Traffic",
+              "GpuGroup": "GPU Group"}
+# GPU Counter 由 gc: 处理；线程 CPU/表名不出自适应列
+_TAG_SKIP = {"GpuCounterData", "ThreadCpuUsage", "TableName"}
+
+
+def tagged_def(key: str) -> Optional[Dict[str, Any]]:
+    """「头_标签_名_聚合」字段 -> 标签动态列定义；非标签字段/跳过标签返回 None。"""
+    m = _TAG_RE.match(key)
+    if not m:
+        return None
+    head, tag, rest = m.groups()
+    if tag in _TAG_SKIP:
+        return None
+    name, _, agg = rest.rpartition("_")
+    if not name:
+        name, agg = rest, ""
+    label = "[%s] %s (%s)" % (head, name, agg) if agg else "[%s] %s" % (head, name)
+    if tag in _TAG_GROUP:
+        group = _TAG_GROUP[tag]
+    else:
+        group = _ad_pretty(tag[:-4] if tag.endswith("Data") else tag)
+    return {"id": TD_PREFIX + key, "label": label, "src": key, "unit": "",
+            "fmt": 2, "good": "", "desc": key, "platforms": None, "group": group}
+
+
+def is_tagged_key(key: str) -> bool:
+    """判断一个统计字段是不是通用标签数据（不含 gc: 的 GPU Counter）。"""
+    return tagged_def(key) is not None
+
+
+# ---------------------------------------------------------------------------
 # 通用自适应动态列（ad:<原始字段名>）
 #   设备/GPU 架构千差万别，不可能把每个字段都预先登记。凡是统计里出现的、
 #   未被标准目录/wd:/gc: 认领的「真实有限数字」字段，只要不是内部噪声，
@@ -547,6 +601,9 @@ def _ad_is_noise(key: str) -> bool:
     if k in _AD_NOISE_EXACT or k.endswith("_statistic"):
         return True
     if "_delta_" in k or k.endswith("_delta"):
+        return True
+    # 标签数据里的线程 CPU（数量洪水）与表名（字符串）不出自适应列
+    if "_threadcpuusage_" in k or "_tablename_" in k:
         return True
     if k.startswith(_AD_NOISE_PREFIX) or _AD_NOISE_RE.search(k):
         return True
@@ -600,7 +657,8 @@ def adaptive_def(key: str) -> Optional[Dict[str, Any]]:
 
     只做「字段名形状」判断，是否已被标准目录认领取决于 build_catalog 的上下文。
     """
-    if not key or _ad_is_noise(key):
+    # GPU Counter / 通用标签数据各有专属动态族，自适应不重复认领
+    if not key or is_gpu_counter_key(key) or is_tagged_key(key) or _ad_is_noise(key):
         return None
     m = _AD_AGG_RE.match(key)
     if m:
@@ -721,6 +779,9 @@ def _canonical_any(mid: str) -> Optional[str]:
     if mid.startswith(WIN_DYN_PREFIX):
         key = mid[len(WIN_DYN_PREFIX):]
         return mid if is_windows_device_key(key) else None
+    if mid.startswith(TD_PREFIX):
+        key = mid[len(TD_PREFIX):]
+        return mid if is_tagged_key(key) else None
     if mid.startswith(AD_PREFIX):
         key = mid[len(AD_PREFIX):]
         return mid if is_adaptive_key(key) else None
@@ -733,6 +794,8 @@ def _canonical_any(mid: str) -> Optional[str]:
             return GC_PREFIX + src
         if is_windows_device_key(src):
             return WIN_DYN_PREFIX + src
+        if is_tagged_key(src):
+            return TD_PREFIX + src
         target = _legacy_target(src)
         if target and target in _SRC_EXACT:
             return _SRC_EXACT[target]
@@ -765,6 +828,8 @@ def supports_platform(mid: str, platform: str) -> bool:
         return bool(mid[len(GC_PREFIX):])
     if isinstance(mid, str) and mid.startswith(WIN_DYN_PREFIX):
         return p == "Windows" and is_windows_device_key(mid[len(WIN_DYN_PREFIX):])
+    if isinstance(mid, str) and mid.startswith(TD_PREFIX):
+        return is_tagged_key(mid[len(TD_PREFIX):])
     if isinstance(mid, str) and mid.startswith(AD_PREFIX):
         return is_adaptive_key(mid[len(AD_PREFIX):])
     if isinstance(mid, str) and mid.startswith(DYNAMIC_PREFIX):
@@ -800,6 +865,8 @@ def canonical_column_id(mid: str, platform: str) -> Optional[str]:
         return c
     if c.startswith(WIN_DYN_PREFIX):
         return c if p == "Windows" else None
+    if c.startswith(TD_PREFIX):
+        return c
     if c.startswith(AD_PREFIX):
         return c
     if p == "Windows" and c in WINDOWS_LEGACY_ID:
@@ -832,6 +899,8 @@ def metric_def(mid: str) -> Optional[Dict[str, Any]]:
                 "group": "GPU Counter"}
     if mid.startswith(WIN_DYN_PREFIX):
         return windows_device_def(mid[len(WIN_DYN_PREFIX):])
+    if mid.startswith(TD_PREFIX):
+        return tagged_def(mid[len(TD_PREFIX):])
     if mid.startswith(AD_PREFIX):
         return adaptive_def(mid[len(AD_PREFIX):])
     if mid.startswith(DYNAMIC_PREFIX):
@@ -851,6 +920,9 @@ def group_of(mid: str) -> str:
     if isinstance(mid, str) and mid.startswith(WIN_DYN_PREFIX):
         wd = windows_device_def(mid[len(WIN_DYN_PREFIX):])
         return wd["group"] if wd else "Other"
+    if isinstance(mid, str) and mid.startswith(TD_PREFIX):
+        td = tagged_def(mid[len(TD_PREFIX):])
+        return td["group"] if td else "Other"
     if isinstance(mid, str) and mid.startswith(AD_PREFIX):
         ad = adaptive_def(mid[len(AD_PREFIX):])
         return ad["group"] if ad else "Other"
@@ -969,6 +1041,7 @@ def build_catalog(reports: Iterable[Any] = (), platform: str = "") -> Dict[str, 
                for k in source_keys(m)}
     counter_avail: Dict[str, set] = {}
     win_avail: Dict[str, set] = {}
+    tagged_avail: Dict[str, set] = {}
     ad_avail: Dict[str, set] = {}
     for st in stats_list:
         for key, val in st.items():
@@ -978,6 +1051,8 @@ def build_catalog(reports: Iterable[Any] = (), platform: str = "") -> Dict[str, 
                 counter_avail.setdefault(key, set()).add(plat)
             elif plat == "Windows" and is_windows_device_key(key):
                 win_avail.setdefault(key, set()).add(plat)
+            elif is_tagged_key(key):
+                tagged_avail.setdefault(key, set()).add(plat)
             elif (key not in claimed and key not in _SRC_EXACT
                   and key not in LEGACY_SRC_ALIAS and _legacy_target(key) is None
                   and not is_windows_device_key(key) and is_adaptive_key(key)):
@@ -1007,6 +1082,13 @@ def build_catalog(reports: Iterable[Any] = (), platform: str = "") -> Dict[str, 
                  for k in sorted(win_avail) if windows_device_def(k)["group"] == gname]
         if items:
             _merge_group(gname, items, collapsed=True)
+    # 通用标签数据（主机/自定义/流量/GPU 分组及未来新标签）：按标签分组并入
+    tag_groups: Dict[str, List] = {}
+    for k in sorted(tagged_avail):
+        td = tagged_def(k)
+        tag_groups.setdefault(td["group"], []).append(_dyn_item(td, tagged_avail[k]))
+    for gname in sorted(tag_groups):
+        _merge_group(gname, tag_groups[gname], collapsed=True)
     # 通用自适应：按推断分组并入（其它指标排最后），未知字段也能直接出列
     ad_groups: Dict[str, List] = {}
     for k in sorted(ad_avail):

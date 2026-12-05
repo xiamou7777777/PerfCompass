@@ -25,12 +25,15 @@
 
 【两个必须注意的坑】
     1. 字段名里可能含逗号以外的一切字符（空格、斜杠、括号、中文），
-       所以拆行时用 rsplit(",", 1) 从右边切，保证值一定是最后一段。
+       但值可能是含逗号的 JSON 统计块（ps_statistic 等），所以按「首个逗号」
+       split(",", 1) 切：左边是字段名，右边整体是值，JSON 里的逗号不会被截断。
     2. 值可能是数字，也可能是 "map[]"、空串这类非数字，统一交给 to_number()
        返回 None，绝不能用 0 代替（0 会被当成真实测量值）。
 """
 from __future__ import annotations
 
+import json
+import math
 import re
 from typing import Any, Dict, List, Optional
 
@@ -171,7 +174,9 @@ def parse_label_stats(text: str) -> List[Dict[str, Any]]:
         if in_stats:
             if "," not in s:
                 continue
-            k, v = s.rsplit(",", 1)
+            # 按「首个逗号」切：指标名不含逗号，而值可能是含逗号的 JSON 统计块
+            # （ps_statistic/xbox_statistic/custom_statistic 等），用 rsplit 会截断。
+            k, v = s.split(",", 1)
             k = k.strip()
             if k:
                 num = to_number(v)
@@ -190,9 +195,45 @@ def parse_label_stats(text: str) -> List[Dict[str, Any]]:
             "start": to_number(p.get("start_sec")),
             "end": to_number(p.get("end_sec")),
             "duration": to_number(p.get("duration_sec")),
-            "stats": sec["stats"],
+            "stats": expand_statistic_blobs(sec["stats"]),
         })
     return labels
+
+
+def expand_statistic_blobs(stats: Dict[str, Any]) -> Dict[str, Any]:
+    """把 `*_statistic` 的 JSON 统计块展开成平铺字段（照 PerfDog Web 的合并口径）。
+
+    PerfDog 把主机(PS/Xbox)、自定义、GPU Counter、线程 CPU 等数据塞在
+    ps_statistic / xbox_statistic / custom_statistic / gpu_counter_statistic /
+    thread_cpu_usage_statistic(_new) 这些 JSON 字符串里；Web 端解析后直接平铺合并。
+    这里同样展开，里面的数值字段才能被目录/自适应列识别。空块/非 JSON 原样跳过，
+    原块键保留（目录侧按噪声过滤，不会出列）。只合并「真实有限数字」，嵌套对象忽略。
+    """
+    if not stats:
+        return stats
+    extra: Dict[str, Any] = {}
+    for k, v in stats.items():
+        if not k.endswith("_statistic") or not isinstance(v, str):
+            continue
+        t = v.strip()
+        if not t.startswith("{"):
+            continue
+        try:
+            obj = json.loads(t)
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(obj, dict):
+            continue
+        for ik, iv in obj.items():
+            if isinstance(iv, bool) or not isinstance(iv, (int, float)):
+                continue
+            if math.isfinite(iv):
+                extra.setdefault(str(ik), iv)
+    if extra:
+        merged = dict(stats)
+        merged.update(extra)
+        return merged
+    return stats
 
 
 def parse_table_block(text: str, prefix: str) -> List[Dict[str, str]]:

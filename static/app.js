@@ -108,6 +108,8 @@ const GROUP_COLORS = {
   'Memory Detail': '#92400E', GPU: '#7C3AED', 'GPU Counter': '#6D28D9',
   Network: '#0284C7', Power: '#C2410C', Temperature: '#DC2626',
   Render: '#0F766E', IO: '#0E7490', Process: '#4D7C0F', Disk: '#9D174D',
+  PlayStation: '#003791', Xbox: '#107C10', 'Custom Data': '#0D9488',
+  Traffic: '#0891B2', 'GPU Group': '#8B5CF6',
   Other: '#6B7280', '其他指标': '#6B7280', '判定': '#1F2937',
 };
 

@@ -133,12 +133,20 @@ class StrictPlatformCatalogTest(unittest.TestCase):
         for mid in ("real_avg", "xcode_avg", "gpu_tiler", "en_cpu", "ios_ctx"):
             self.assertIn(mid, ios_ids, mid)
             self.assertNotIn(mid, android_ids, mid)
-        self.assertIn("md_native", harmony_ids)
+        # 鸿蒙是另一套内存明细字段，不复用安卓 Memory Detail（未知字段走自适应 ad:）
+        self.assertNotIn("md_native", harmony_ids)
+        self.assertNotIn("md_java", harmony_ids)
         self.assertNotIn("ncpu_app", harmony_ids)
         self.assertNotIn("inter_frame", harmony_ids)
         self.assertIn("gpu_usage", harmony_ids)
         self.assertNotIn("md_native", windows_ids)
         self.assertNotIn("gpu_usage", windows_ids)
+        # Switch 专属内存指标只在 Switch 目录
+        switch_ids = _ids(C.build_catalog([], "Switch"))
+        for mid in ("sw_avail", "sw_used", "sw_mono_used", "sw_threads"):
+            self.assertIn(mid, switch_ids, mid)
+            self.assertNotIn(mid, android_ids, mid)
+            self.assertNotIn(mid, windows_ids, mid)
 
     # ------------------------------------------------------------ available
     def test_available_strict_numbers(self):

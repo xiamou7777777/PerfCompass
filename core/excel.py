@@ -38,6 +38,8 @@ GROUP_COLORS = {
     "Memory Detail": "A6812B", "GPU": "7030A0", "GPU Counter": "5B2C83",
     "Network": "2E75B6", "Power": "C55A11", "Temperature": "C00000",
     "Render": "0F766E", "IO": "0E7490", "Process": "4D7C0F", "Disk": "9D174D",
+    "PlayStation": "003791", "Xbox": "107C10", "Custom Data": "0D9488",
+    "Traffic": "0891B2", "GPU Group": "8B5CF6",
     "Other": "7F7F7F", "其他指标": "7F7F7F", "判定": "262626",
 }
 STYLE_NAMES = {
