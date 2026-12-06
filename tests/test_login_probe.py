@@ -46,5 +46,69 @@ class LoginProbeTests(unittest.TestCase):
                 web.login(x_perfdog_token="token-x")
 
 
+class AccountNameTests(unittest.TestCase):
+    """账号显示名用本人报告(mine=1)的 creator，不用共享任务作者，避免张冠李戴。"""
+
+    def setUp(self):
+        self._settings = {}
+        self.get = patch.object(web.storage, "get_settings",
+                                side_effect=lambda uid: dict(self._settings))
+        self.save = patch.object(web.storage, "save_settings", side_effect=self._save)
+        self.get.start()
+        self.save.start()
+        self.addCleanup(self.get.stop)
+        self.addCleanup(self.save.stop)
+
+    def _save(self, uid, body):
+        self._settings.update(body)
+        return dict(self._settings)
+
+    def _fake_call(self, token, tool, args=None, **kwargs):
+        if tool == "perfdog_list_projects":
+            return {"devices": [{"cases": [
+                {"mine": 0, "report_id": "r-shared", "creator": "zhangyichi"},
+                {"mine": 1, "report_id": "r-own"},
+            ]}]}
+        if tool == "perfdog_get_report_data":
+            # 只允许取本人报告，绝不取共享报告
+            assert args["report_id"] == "r-own", args
+            return {"data": "## metadata\n  creator: 158****8516\n  platform: Android\n"}
+        raise AssertionError("unexpected tool " + tool)
+
+    def test_own_report_creator_not_shared_task_author(self):
+        with patch.object(web, "cached_call", side_effect=self._fake_call):
+            name = web.resolve_account_name("tok", "uid12345678")
+        self.assertEqual(name, "158****8516")
+        self.assertEqual(self._settings["display_name_src"], "own_report")
+
+    def test_manual_name_wins_without_network(self):
+        self._settings = {"display_name": "我自己起的名", "display_name_src": "manual"}
+        with patch.object(web, "cached_call", side_effect=AssertionError("不应走网络")):
+            name = web.resolve_account_name("tok", "uid12345678")
+        self.assertEqual(name, "我自己起的名")
+
+    def test_own_report_cache_hit_no_network(self):
+        self._settings = {"display_name": "158****8516", "display_name_src": "own_report"}
+        with patch.object(web, "cached_call", side_effect=AssertionError("不应走网络")):
+            name = web.resolve_account_name("tok", "uid12345678")
+        self.assertEqual(name, "158****8516")
+
+    def test_legacy_cache_without_src_is_corrected(self):
+        # 旧版按任务创建者写入的名字（无来源标记）会在下次登录时重新解析纠正
+        self._settings = {"display_name": "zhangyichi"}
+        with patch.object(web, "cached_call", side_effect=self._fake_call):
+            name = web.resolve_account_name("tok", "uid12345678")
+        self.assertEqual(name, "158****8516")
+
+    def test_fallback_when_no_own_report(self):
+        def fake(token, tool, args=None, **kwargs):
+            if tool == "perfdog_list_projects":
+                return {"devices": [{"cases": [{"mine": 0, "report_id": "r-shared"}]}]}
+            raise AssertionError("不应取报告")
+        with patch.object(web, "cached_call", side_effect=fake):
+            name = web.resolve_account_name("tok", "uid12345678")
+        self.assertEqual(name, "账号 uid12345")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from . import catalog as C
 from .device_names import friendly_model
-from .fetch import ReportData, fmt_ts
+from .fetch import ReportData, fmt_ts, gpu_display_text
 from .parse import to_number
 from .rules import Evaluator, describe, tier_of
 
@@ -101,10 +101,18 @@ def _info_value(cid: str, rep: ReportData, lab: Optional[Dict[str, Any]], device
             return "%s-%s" % (fmt_value(lab.get("start"), 0), fmt_value(lab.get("end"), 0))
         return "0-%s" % fmt_value(to_number(m.get("duration_sec")), 0)
     if cid == "info:device_model":
-        # 与 PerfDog 报告「设备型号」一致，保留原始型号，不被别名/营销名覆盖。
+        # 移动端保留原始型号；PC 顶层 device 只是 "Windows" 占位，
+        # 改用真实显卡型号（如 NVIDIA GeForce RTX 3060 ×2），多卡不漏。
+        if rep.platform == "Windows":
+            gpus, name = rep.windows_hardware()
+            return gpu_display_text(gpus) or name or rep.device or "—"
         return rep.device or "—"
     if cid == "info:device":
         # 可读设备名称：用户别名优先，其次已确认的型号映射，未知型号保留原值。
+        if rep.platform == "Windows" and device_label in ("", "Windows", rep.platform):
+            # PC 没有别名/映射时显示机器名（Device Name，如 ZYCX-0102000437）
+            _gpus, name = rep.windows_hardware()
+            return name or device_label or "—"
         return device_label or "—"
     if cid == "info:serial":
         # 序列号是独立可选参数，不能替换设备名称或原始型号。
@@ -127,6 +135,9 @@ def _info_value(cid: str, rep: ReportData, lab: Optional[Dict[str, Any]], device
     if cid == "info:soc":
         return m.get("cpu", "")
     if cid == "info:gpu_type":
+        if rep.platform == "Windows":
+            gpus, _name = rep.windows_hardware()
+            return gpu_display_text(gpus) or m.get("gpu", "")
         return m.get("gpu", "")
     if cid == "info:app":
         return m.get("app_name", "")
@@ -235,6 +246,14 @@ def build_table(reports: List[ReportData], selection: List[Dict[str, Any]],
         # 序列号另由 info:serial 显示。档位匹配仍使用原始型号，不受显示名影响。
         device_label = aliases.get(rep.device) or friendly_model(rep.device)
         tier = tier_of(rep.device, tiers)
+        # PC 行摘要的设备名/型号同样用真实硬件，保持与单元格一致
+        if rep.platform == "Windows":
+            _wg, _wn = rep.windows_hardware()
+            row_device_model = gpu_display_text(_wg) or _wn or rep.device
+            row_device = _wn if device_label in ("", "Windows", rep.platform) else device_label
+            row_device = row_device or device_label
+        else:
+            row_device_model, row_device = rep.device, device_label
         mode_info = connection_mode(rep, connections) if "info:connection" in shown else ("", False)
 
         for lab in targets:
@@ -322,8 +341,8 @@ def build_table(reports: List[ReportData], selection: List[Dict[str, Any]],
                 "report_id": rep.report_id,
                 "label_id": lab["id"] if lab else ALL_LABEL,
                 "platform": rep.platform,
-                "device": device_label,
-                "device_model": rep.device,
+                "device": row_device,
+                "device_model": row_device_model,
                 "tier": tier,
                 "verdict": verdict,
                 "cells": cells,

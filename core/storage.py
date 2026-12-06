@@ -444,7 +444,7 @@ def _save_settings_locked(uid: str, settings: Dict[str, Any]) -> Dict[str, Any]:
         cur["aliases"] = {str(k)[:60]: str(v)[:60] for k, v in settings["aliases"].items()
                           if str(v).strip()}
 
-    for key in ("display_name", "last_template"):
+    for key in ("display_name", "display_name_src", "last_template"):
         if key in settings:
             cur[key] = str(settings[key] or "")[:60]
     if isinstance(settings.get("last_template_shared"), bool):

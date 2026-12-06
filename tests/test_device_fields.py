@@ -8,7 +8,7 @@ from openpyxl import load_workbook
 from core import catalog as C
 from core.device_names import friendly_model
 from core.excel import export_xlsx
-from core.fetch import ReportData
+from core.fetch import ReportData, gpu_display_text
 from core.parse import parse_metadata
 from core.snapshot import render_html
 from core.storage import sanitize_template
@@ -159,6 +159,76 @@ class DeviceFieldsTest(unittest.TestCase):
         html = render_html(tbl, tpl, {"title": "三字段验收", "expires": 0})
         for value in ("设备型号", "设备序列号", "V2196A", "iQOO Neo6", "00001234"):
             self.assertIn(value, html)
+
+
+WIN_META = """## metadata
+  case_name: PC跑图
+  device: Windows
+  platform: Windows
+  gpu: NVIDIA GeForce RTX 3060,NVIDIA GeForce RTX 3060
+  cpu: 12th Gen Intel(R) Core(TM) i7-12700KF
+  device_details:
+    Device Name: ZYCX-0102000437
+    GPU0 Type: NVIDIA GeForce RTX 3060
+    GPU1 Type: NVIDIA GeForce RTX 3060
+
+metrics_available: fps
+"""
+
+
+def make_windows_report():
+    rep = ReportData("r-pc")
+    rep.meta = parse_metadata(WIN_META)
+    rep.platform = "Windows"
+    return rep
+
+
+class WindowsHardwareDisplayTest(unittest.TestCase):
+    """PC 顶层 device 只是 "Windows" 占位，设备列要显示真实显卡/机器名/CPU。"""
+
+    def test_gpu_display_text_merges_identical_cards(self):
+        self.assertEqual(gpu_display_text([]), "")
+        self.assertEqual(gpu_display_text(["RTX 3060"]), "RTX 3060")
+        self.assertEqual(gpu_display_text(["RTX 3060", "RTX 3060"]), "RTX 3060 ×2")
+        self.assertEqual(gpu_display_text(["RTX 3060", "RTX 4090"]), "RTX 3060 / RTX 4090")
+        # 多卡两同一异：去重后按出现顺序连接，不重复罗列同型号
+        self.assertEqual(gpu_display_text(["A", "A", "B"]), "A / B")
+
+    def test_windows_hardware_collects_gpus_and_machine_name(self):
+        gpus, name = make_windows_report().windows_hardware()
+        self.assertEqual(gpus, ["NVIDIA GeForce RTX 3060", "NVIDIA GeForce RTX 3060"])
+        self.assertEqual(name, "ZYCX-0102000437")
+
+    def test_windows_hardware_falls_back_to_top_gpu(self):
+        rep = make_windows_report()
+        # 没有 GPUx Type 明细时退回顶层 gpu（逗号分隔），机器名仍取 Device Name
+        rep.meta["device_details"] = {"Device Name": "PC-01"}
+        gpus, name = rep.windows_hardware()
+        self.assertEqual(gpus, ["NVIDIA GeForce RTX 3060", "NVIDIA GeForce RTX 3060"])
+        self.assertEqual(name, "PC-01")
+
+    def test_device_columns_show_real_hardware(self):
+        rep = make_windows_report()
+        tbl = make_table(rep, ["info:device_model", "info:device", "info:gpu_type", "info:soc"])
+        self.assertEqual([c["t"] for c in tbl["rows"][0]["cells"]],
+                         ["NVIDIA GeForce RTX 3060 ×2", "ZYCX-0102000437",
+                          "NVIDIA GeForce RTX 3060 ×2",
+                          "12th Gen Intel(R) Core(TM) i7-12700KF"])
+        self.assertEqual(tbl["rows"][0]["device_model"], "NVIDIA GeForce RTX 3060 ×2")
+        self.assertEqual(tbl["rows"][0]["device"], "ZYCX-0102000437")
+
+    def test_alias_overrides_machine_name_not_gpu_model(self):
+        rep = make_windows_report()
+        tbl = make_table(rep, ["info:device_model", "info:device"],
+                         aliases={"Windows": "我的PC"})
+        self.assertEqual([c["t"] for c in tbl["rows"][0]["cells"]],
+                         ["NVIDIA GeForce RTX 3060 ×2", "我的PC"])
+
+    def test_summary_device_uses_machine_name(self):
+        self.assertEqual(make_windows_report().summary()["device"], "ZYCX-0102000437")
+
+    def test_windows_default_columns_include_soc(self):
+        self.assertIn("info:soc", C.default_columns_for("Windows"))
 
 
 if __name__ == "__main__":

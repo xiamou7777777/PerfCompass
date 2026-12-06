@@ -87,6 +87,16 @@ def check(out: Any, tool: str) -> Dict[str, Any]:
     return out if isinstance(out, dict) else {"data": out}
 
 
+def gpu_display_text(gpus: List[str]) -> str:
+    """显卡型号去重显示：完全相同的多卡合并成「型号 ×N」，不同卡用 / 连接。"""
+    if not gpus:
+        return ""
+    uniq = list(dict.fromkeys(gpus))
+    if len(uniq) == 1:
+        return uniq[0] + (" ×%d" % len(gpus) if len(gpus) > 1 else "")
+    return " / ".join(uniq)
+
+
 class ReportData:
     """一份报告在内存里的完整形态。"""
 
@@ -131,6 +141,26 @@ class ReportData:
         details = self.meta.get("device_details")
         return details if isinstance(details, dict) else {}
 
+    def windows_hardware(self) -> Tuple[List[str], str]:
+        """Windows 报告的真实硬件：(显卡型号列表, 机器名)。
+
+        PerfDog MCP 顶层 `device` 对 PC 只返回占位的 "Windows"，真实硬件在
+        device_details 里（GPU0 Type / GPU1 Type …、Device Name）。这里按卡序
+        收集显卡型号，缺失时退回顶层 `gpu`（逗号分隔）；机器名取 Device Name。
+        """
+        dd = self.device_details
+        gpus: List[str] = []
+        i = 0
+        while ("GPU%d Type" % i) in dd:
+            t = str(dd.get("GPU%d Type" % i) or "").strip()
+            if t:
+                gpus.append(t)
+            i += 1
+        if not gpus:
+            gpus = [x.strip() for x in str(self.meta.get("gpu") or "").split(",") if x.strip()]
+        name = str(dd.get("Device Name") or "").strip()
+        return gpus, name
+
     @property
     def serial(self) -> str:
         """报告记录的设备序列号/设备 ID；不是当前电脑的实时 adb 查询。
@@ -173,12 +203,17 @@ class ReportData:
     def summary(self) -> Dict[str, Any]:
         m = self.meta
         auto_connection = self.detected_connection()
+        # PC 顶层 device 只是 "Windows" 占位：卡片设备名改用真实机器名/显卡
+        device_disp = self.device
+        if self.platform == "Windows":
+            gpus, name = self.windows_hardware()
+            device_disp = name or gpu_display_text(gpus) or self.device
         return {
             "report_id": self.report_id,
             "source": self.source,
             "case_name": m.get("case_name", ""),
             "platform": self.platform,
-            "device": self.device,
+            "device": device_disp,
             "os": m.get("os_version", ""),
             "app": m.get("app_name", ""),
             "app_version": m.get("app_version", ""),

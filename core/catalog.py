@@ -1131,7 +1131,8 @@ def default_columns_for(platform: str = "") -> List[str]:
         cols += ["gpu_device", "mem_avg", "mem_peak"]
     elif p == "Windows":
         # PC 内存看 WorkingSet（PerfDog Web Windows 端口径）
-        cols += ["win_ws_avg", "win_ws_peak"]
+        # 设备型号列已显示显卡；默认再带上 CPU/SoC，硬件信息一目了然
+        cols += ["info:soc", "win_ws_avg", "win_ws_peak"]
     else:
         cols += ["mem_avg", "mem_peak"]
     cols += ["v:verdict", "v:fails"]

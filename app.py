@@ -83,7 +83,7 @@ from core.excel import export_xlsx  # noqa: E402
 from core.univer_excel import export_univer_xlsx  # noqa: E402
 from core.fetch import ReportStore, check, make_client, user_id  # noqa: E402
 from core.guide import published_pdf  # noqa: E402
-from core.parse import PLATFORM_CODES  # noqa: E402
+from core.parse import PLATFORM_CODES, parse_metadata  # noqa: E402
 from core.table import build_table, output_view  # noqa: E402
 from perfdog_mcp import McpAuthError, McpError, McpToolError  # noqa: E402
 
@@ -337,21 +337,49 @@ def guide():
 # ---------------------------------------------------------------------------
 # 登录：验证 token 是否可用，同时返回个人设置（别名、上次使用的模板）
 # ---------------------------------------------------------------------------
+def resolve_account_name(token: str, uid: str) -> str:
+    """账号显示名：手动设置优先；否则用「本人报告(mine=1)的 creator」作为真实身份。
+
+    不能用任务列表的 creators[0]：团队共享任务的创建者可能是别人，会张冠李戴
+    （本人 token 却显示成共享任务作者 zhangyichi）。PerfDog MCP 不直接返回当前
+    账号名，但本人上传报告的 creator 就是账号身份。解析一次后缓存；旧版按任务
+    创建者写入的名字（无来源标记）会在下次登录时自动纠正。
+    """
+    settings = storage.get_settings(uid)
+    src = settings.get("display_name_src")
+    if settings.get("display_name") and src in ("manual", "own_report"):
+        return settings["display_name"]
+    name = ""
+    try:
+        proj = cached_call(token, "perfdog_list_projects", ttl=30)
+        rid = ""
+        for dev in proj.get("devices") or []:
+            for case in dev.get("cases") or []:
+                if case.get("mine") == 1 and case.get("report_id"):
+                    rid = case["report_id"]
+                    break
+            if rid:
+                break
+        if rid:
+            rd = cached_call(token, "perfdog_get_report_data", {"report_id": rid}, ttl=30)
+            name = str(parse_metadata(str(rd.get("data", ""))).get("creator") or "").strip()
+    except Exception:
+        name = ""
+    if not name:
+        name = "账号 " + uid[:8]
+    storage.save_settings(uid, {"display_name": name, "display_name_src": "own_report"})
+    return name
+
+
 @app.post("/api/login")
 def login(x_perfdog_token: Optional[str] = Header(None)):
     token = need_token(x_perfdog_token)
     # 用 perfdog_list_tasks 作为「探针」：token 无效时 MCP 会返回 success:false，
     # 被 core/fetch.check() 转成 McpAuthError → 401 → 前端弹 token 框。
     # 账号没有任务（taskUser is empty）不算失败，见 list_tasks()。
-    out = list_tasks(token, force=True)
-
+    list_tasks(token, force=True)
     uid = user_id(token)                 # token 的哈希，作为个人数据的目录名
-    settings = storage.get_settings(uid)
-    # 首次登录时，用任务列表里的创建者名字当作显示名（可以后续在设置里改）
-    creators = [t.get("creator") for t in (out.get("tasks") or []) if t.get("creator")]
-    name = settings.get("display_name") or (creators[0] if creators else "")
-    if name and not settings.get("display_name"):
-        storage.save_settings(uid, {"display_name": name})
+    name = resolve_account_name(token, uid)
     return {"uid": uid, "name": name, "settings": storage.get_settings(uid)}
 
 
@@ -1279,7 +1307,11 @@ def get_settings(x_perfdog_token: Optional[str] = Header(None),
 def put_settings(body: Dict[str, Any] = Body(...), x_perfdog_token: Optional[str] = Header(None),
                  x_perfdog_workspace: Optional[str] = Header(None)):
     token = need_token(x_perfdog_token)
-    return storage.save_settings(_settings_uid(token, x_perfdog_workspace), body or {})
+    body = dict(body or {})
+    # 手动改显示名时标记来源，避免被登录时的自动解析覆盖
+    if "display_name" in body:
+        body["display_name_src"] = "manual"
+    return storage.save_settings(_settings_uid(token, x_perfdog_workspace), body)
 
 
 @app.put("/api/connections")
